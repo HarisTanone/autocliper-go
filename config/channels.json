@@ -1,0 +1,16 @@
+{
+  "channels": [
+    {
+      "id": "channel_1",
+      "youtube_id": "UCX6OQ3DkcsbYNE6H8uQQuVA",
+      "name": "MrBeast",
+      "target_accounts": ["tiktok_motivasi_1"],
+      "topic": "entertainment",
+      "enabled": true,
+      "min_duration": 300,
+      "max_duration": 1800,
+      "preferred_duration": 1000,
+      "check_interval_minutes": 60
+    }
+  ]
+}

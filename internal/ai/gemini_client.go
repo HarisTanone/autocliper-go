@@ -1,0 +1,255 @@
+package ai
+
+import (
+	"autocliper/internal/storage"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+)
+
+type GeminiClient struct {
+	apiKey        string
+	analysisModel string
+	captionModel  string
+	logger        *slog.Logger
+	client        *http.Client
+	rateLimiter   *RateLimiter
+	cache         map[string]interface{}
+	cacheMu       sync.RWMutex
+	lastProcessed time.Time
+}
+
+func NewGeminiClient(apiKey, analysisModel, captionModel string, logger *slog.Logger) *GeminiClient {
+	return &GeminiClient{
+		apiKey:        apiKey,
+		analysisModel: analysisModel,
+		captionModel:  captionModel,
+		logger:        logger,
+		client:        &http.Client{Timeout: 60 * time.Second},
+		rateLimiter:   NewRateLimiter(5, 25),
+		cache:         make(map[string]interface{}),
+	}
+}
+
+func (gc *GeminiClient) AnalyzeVideo(ctx context.Context, videoID, videoURL string) (*storage.Analysis, error) {
+	// Check daily limit (1 video per day)
+	if !gc.canProcessToday() {
+		return nil, fmt.Errorf("daily limit reached: only 1 video per day allowed")
+	}
+
+	// Check cache first
+	gc.cacheMu.RLock()
+	if cached, exists := gc.cache["analysis_"+videoID]; exists {
+		gc.cacheMu.RUnlock()
+		gc.logger.Info("using cached analysis", slog.String("video_id", videoID))
+		return cached.(*storage.Analysis), nil
+	}
+	gc.cacheMu.RUnlock()
+
+	// Wait for rate limit
+	if err := gc.rateLimiter.Wait(ctx); err != nil {
+		return nil, fmt.Errorf("rate limit exceeded: %w", err)
+	}
+
+	prompt := fmt.Sprintf(`Kamu adalah asisten analisis video yang ahli dalam mendeteksi perubahan topik dan momen penting dalam video.
+
+Tugasmu adalah menganalisis video YouTube berikut dan menghasilkan daftar klip potensial dalam format JSON.
+
+[VIDEO_URL]: %s
+
+🎯 Instruksi:
+1. Tonton dan pahami seluruh isi video.
+2. Identifikasi beberapa bagian menarik yang bisa dijadikan potongan (klip) berdasarkan perubahan topik, emosi, atau momen penting dalam cerita.
+3. Untuk setiap bagian (klip), tentukan:
+   - **nomor_klip**: nomor urut (1, 2, 3, dst)
+   - **judul**: ringkasan singkat topik utama pada bagian tersebut
+   - **isi**: deskripsi ringkas tentang apa yang dibahas dalam klip (1–3 kalimat)
+   - **mulai**: waktu dimulainya klip dalam format HH:MM:SS
+   - **selesai**: waktu berakhirnya klip dalam format HH:MM:SS
+4. Penentuan waktu **"mulai"** dan **"selesai"** harus berdasarkan:
+   - Pergantian topik pembicaraan,
+   - Pergantian narasi atau suasana,
+   - Awal dan akhir kalimat penting dalam transkrip.
+5. Gunakan rentang waktu yang wajar untuk tiktok video.
+6. Hasil akhir harus **format JSON valid** tanpa penjelasan tambahan.
+
+Contoh format output JSON:
+{
+  "video_url": "%s",
+  "klip_potensial": [
+    {
+      "nomor_klip": 1,
+      "judul": "Alasan Tertarik dengan Transgender (Leo)",
+      "isi": "Narasumber (Nicole) menjelaskan mengapa ia tertarik pada Leo, rekan kerja di salon yang bergaya feminin.",
+      "mulai": "00:01:38",
+      "selesai": "00:04:50"
+    }
+  ]
+}
+
+🎬 Keluaran hanya dalam format JSON yang valid.
+Jangan sertakan teks lain selain JSON.`, videoURL, videoURL)
+
+	response, err := gc.makeRequest(ctx, prompt, gc.analysisModel)
+	if err != nil {
+		return nil, err
+	}
+
+	// Parse Indonesian format response
+	analysis, err := gc.parseIndonesianResponse(response, videoID, videoURL)
+	if err != nil {
+		return nil, err
+	}
+
+	// Cache result
+	gc.cacheMu.Lock()
+	gc.cache["analysis_"+videoID] = analysis
+	gc.cacheMu.Unlock()
+
+	// Mark as processed today
+	gc.markProcessedToday()
+
+	gc.logger.Info("video analyzed",
+		slog.String("video_id", videoID),
+		slog.Int("segments", len(analysis.Segments)))
+
+	return analysis, nil
+}
+
+func (gc *GeminiClient) GenerateCaption(ctx context.Context, segment storage.Segment, topic string) (string, error) {
+	cacheKey := fmt.Sprintf("caption_%d_%s", segment.ID, topic)
+
+	// Check cache
+	gc.cacheMu.RLock()
+	if cached, exists := gc.cache[cacheKey]; exists {
+		gc.cacheMu.RUnlock()
+		return cached.(string), nil
+	}
+	gc.cacheMu.RUnlock()
+
+	// Wait for rate limit
+	if err := gc.rateLimiter.Wait(ctx); err != nil {
+		return "", fmt.Errorf("rate limit exceeded: %w", err)
+	}
+
+	prompt := fmt.Sprintf(`Generate viral TikTok caption for %s topic. Max 150 chars with hashtags.`, topic)
+
+	caption, err := gc.makeRequest(ctx, prompt, gc.captionModel)
+	if err != nil {
+		return "", err
+	}
+
+	// Cache result
+	gc.cacheMu.Lock()
+	gc.cache[cacheKey] = caption
+	gc.cacheMu.Unlock()
+
+	return caption, nil
+}
+
+func (gc *GeminiClient) makeRequest(ctx context.Context, prompt, model string) (string, error) {
+	url := fmt.Sprintf("https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent?key=%s", model, gc.apiKey)
+
+	payload := map[string]interface{}{
+		"contents": []map[string]interface{}{
+			{
+				"parts": []map[string]string{
+					{"text": prompt},
+				},
+			},
+		},
+	}
+
+	jsonData, _ := json.Marshal(payload)
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(jsonData))
+	if err != nil {
+		return "", err
+	}
+
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := gc.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	// Read response body for debugging
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", err
+	}
+
+	// Log response for debugging
+	// Log response for debugging
+	maxLen := len(body)
+	if maxLen > 500 {
+		maxLen = 500
+	}
+	gc.logger.Info("gemini response",
+		slog.Int("status", resp.StatusCode),
+		slog.String("body", string(body)[:maxLen]))
+
+	var result map[string]interface{}
+	if err := json.Unmarshal(body, &result); err != nil {
+		maxLen := len(body)
+		if maxLen > 200 {
+			maxLen = 200
+		}
+		return "", fmt.Errorf("failed to parse response: %w, body: %s", err, string(body)[:maxLen])
+	}
+
+	// Extract text from Gemini response structure
+	candidatesRaw, exists := result["candidates"]
+	if !exists || candidatesRaw == nil {
+		return "", fmt.Errorf("no candidates in response: %+v", result)
+	}
+
+	candidates, ok := candidatesRaw.([]interface{})
+	if !ok || len(candidates) == 0 {
+		return "", fmt.Errorf("invalid candidates format: %+v", candidatesRaw)
+	}
+
+	candidateMap, ok := candidates[0].(map[string]interface{})
+	if !ok {
+		return "", fmt.Errorf("invalid candidate format: %+v", candidates[0])
+	}
+
+	content, ok := candidateMap["content"].(map[string]interface{})
+	if !ok {
+		return "", fmt.Errorf("invalid content format: %+v", candidateMap["content"])
+	}
+
+	parts, ok := content["parts"].([]interface{})
+	if !ok || len(parts) == 0 {
+		return "", fmt.Errorf("invalid parts format: %+v", content["parts"])
+	}
+
+	partMap, ok := parts[0].(map[string]interface{})
+	if !ok {
+		return "", fmt.Errorf("invalid part format: %+v", parts[0])
+	}
+
+	text, ok := partMap["text"].(string)
+	if !ok {
+		return "", fmt.Errorf("invalid text format: %+v", partMap["text"])
+	}
+
+	// Strip markdown code blocks if present
+	if strings.HasPrefix(text, "```json") {
+		lines := strings.Split(text, "\n")
+		if len(lines) > 2 {
+			// Remove first line (```json) and last line (```)
+			text = strings.Join(lines[1:len(lines)-1], "\n")
+		}
+	}
+
+	return text, nil
+}
