@@ -194,6 +194,55 @@ func (ye *YtDlpExtractor) GetCaptionForTimeRange(transcript *VideoTranscript, st
 	return strings.Join(texts, " ")
 }
 
+// GetVTTForTimeRange generates VTT format content for a specific time range
+func (ye *YtDlpExtractor) GetVTTForTimeRange(transcript *VideoTranscript, startTime, endTime float64) string {
+	var vttBuilder strings.Builder
+	
+	// VTT Header
+	vttBuilder.WriteString("WEBVTT\n\n")
+	
+	// Filter captions for time range and adjust timing
+	for i, caption := range transcript.Captions {
+		captionEnd := caption.StartTime + caption.Duration
+		
+		// Check if caption overlaps with time range
+		if caption.StartTime <= endTime && captionEnd >= startTime {
+			// Adjust timing relative to segment start
+			adjustedStart := caption.StartTime - startTime
+			adjustedEnd := captionEnd - startTime
+			
+			// Ensure timing is within bounds
+			if adjustedStart < 0 {
+				adjustedStart = 0
+			}
+			if adjustedEnd > (endTime - startTime) {
+				adjustedEnd = endTime - startTime
+			}
+			
+			// Format VTT timing
+			startVTT := ye.formatVTTTime(adjustedStart)
+			endVTT := ye.formatVTTTime(adjustedEnd)
+			
+			// Add VTT entry
+			vttBuilder.WriteString(fmt.Sprintf("%d\n", i+1))
+			vttBuilder.WriteString(fmt.Sprintf("%s --> %s\n", startVTT, endVTT))
+			vttBuilder.WriteString(fmt.Sprintf("%s\n\n", caption.Text))
+		}
+	}
+	
+	return vttBuilder.String()
+}
+
+// formatVTTTime converts seconds to VTT time format (HH:MM:SS.mmm)
+func (ye *YtDlpExtractor) formatVTTTime(seconds float64) string {
+	hours := int(seconds) / 3600
+	minutes := (int(seconds) % 3600) / 60
+	secs := int(seconds) % 60
+	milliseconds := int((seconds - float64(int(seconds))) * 1000)
+	
+	return fmt.Sprintf("%02d:%02d:%02d.%03d", hours, minutes, secs, milliseconds)
+}
+
 func (ye *YtDlpExtractor) cleanVTTText(text string) string {
 	// Remove VTT timing tags like <00:00:18.560><c> and </c>
 	result := text

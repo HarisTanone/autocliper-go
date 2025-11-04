@@ -9,7 +9,9 @@ import (
 	"autocliper/internal/ai"
 	"autocliper/internal/download"
 	"autocliper/internal/transcript"
+	"autocliper/internal/subtitle"
 	"autocliper/pkg/ffmpeg"
+	"os"
 )
 
 type SequentialProcessor struct {
@@ -17,6 +19,7 @@ type SequentialProcessor struct {
 	analyzer         *ai.Analyzer
 	captionGen       *ai.CaptionGenerator
 	captionExtractor *transcript.YtDlpExtractor
+	subtitleGen      *subtitle.ModernSubtitleGenerator
 	processor        *ffmpeg.Processor
 	logger           *slog.Logger
 	dailyLimit       int
@@ -38,6 +41,7 @@ func NewSequentialProcessor(
 		analyzer:         analyzer,
 		captionGen:       captionGen,
 		captionExtractor: captionExtractor,
+		subtitleGen:      subtitle.NewModernSubtitleGenerator(),
 		processor:        processor,
 		logger:           logger,
 		dailyLimit:       dailyLimit,
@@ -123,33 +127,42 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 		}
 		fmt.Printf("ProcessVideo: Caption generated for segment %d\n", segment.ID)
 		
-		// Process video segment with subtitles if available
+		// Process video segment with modern subtitles if available
 		var clipPath string
 		if videoTranscript != nil {
-			// Generate SRT file for this segment
-			srtGenerator := transcript.NewSRTGenerator()
+			// Generate modern ASS subtitle for this segment
 			startSeconds := parseTimeToSeconds(segment.StartTime)
 			endSeconds := parseTimeToSeconds(segment.EndTime)
-			srtPath := fmt.Sprintf("data/temp/subtitle_%d.srt", segment.ID)
 			
-			fmt.Printf("ProcessVideo: Generating SRT for segment %d (%.2f-%.2f seconds)\n", segment.ID, startSeconds, endSeconds)
-			err := srtGenerator.GenerateSRT(videoTranscript, startSeconds, endSeconds, srtPath)
-			if err != nil {
-				fmt.Printf("ProcessVideo: SRT generation failed: %v\n", err)
-				sp.logger.Warn("SRT generation failed",
-					slog.String("video_id", video.ID),
-					slog.Int("segment_id", segment.ID),
-					slog.String("error", err.Error()))
-				// Fallback to no subtitles
-				clipPath, err = sp.processor.ProcessSegment(
-					ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
+			// Get VTT content for this time range
+			vttContent := sp.captionExtractor.GetVTTForTimeRange(videoTranscript, startSeconds, endSeconds)
+			
+			if vttContent != "" {
+				// Generate modern ASS subtitle
+				assPath := fmt.Sprintf("data/temp/modern_subtitle_%d.ass", segment.ID)
+				fmt.Printf("ProcessVideo: Generating modern ASS subtitle for segment %d\n", segment.ID)
+				
+				assContent, err := sp.subtitleGen.GenerateFromVTT(vttContent)
+				if err != nil {
+					fmt.Printf("ProcessVideo: Modern subtitle generation failed: %v\n", err)
+					// Fallback to SRT
+					clipPath, err = sp.generateWithSRT(ctx, videoPath, videoTranscript, segment)
+				} else {
+					// Save ASS file
+					err = os.WriteFile(assPath, []byte(assContent), 0644)
+					if err != nil {
+						fmt.Printf("ProcessVideo: Failed to save ASS file: %v\n", err)
+						clipPath, err = sp.generateWithSRT(ctx, videoPath, videoTranscript, segment)
+					} else {
+						fmt.Printf("ProcessVideo: Modern ASS subtitle generated: %s\n", assPath)
+						// Process with modern subtitles
+						clipPath, err = sp.processor.ProcessSegmentWithSubtitles(
+							ctx, videoPath, "data/temp", assPath, segment.ID, segment.StartTime, segment.EndTime)
+					}
+				}
 			} else {
-				fmt.Printf("ProcessVideo: SRT generated successfully: %s\n", srtPath)
-				// Process with subtitles
-				fmt.Printf("ProcessVideo: Processing video segment %d with subtitles\n", segment.ID)
-				clipPath, err = sp.processor.ProcessSegmentWithSubtitles(
-					ctx, videoPath, "data/temp", srtPath, segment.ID, segment.StartTime, segment.EndTime)
-				fmt.Printf("ProcessVideo: Video processing completed for segment %d\n", segment.ID)
+				// Fallback to SRT if no VTT content
+				clipPath, err = sp.generateWithSRT(ctx, videoPath, videoTranscript, segment)
 			}
 		} else {
 			// No transcript available, process without subtitles
@@ -187,6 +200,28 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 
 func (sp *SequentialProcessor) shouldResetCounter() bool {
 	return time.Since(sp.lastReset) >= 24*time.Hour
+}
+
+func (sp *SequentialProcessor) generateWithSRT(ctx context.Context, videoPath string, videoTranscript *transcript.VideoTranscript, segment storage.Segment) (string, error) {
+	// Generate SRT file for this segment
+	srtGenerator := transcript.NewSRTGenerator()
+	startSeconds := parseTimeToSeconds(segment.StartTime)
+	endSeconds := parseTimeToSeconds(segment.EndTime)
+	srtPath := fmt.Sprintf("data/temp/subtitle_%d.srt", segment.ID)
+	
+	fmt.Printf("ProcessVideo: Generating SRT for segment %d (%.2f-%.2f seconds)\n", segment.ID, startSeconds, endSeconds)
+	err := srtGenerator.GenerateSRT(videoTranscript, startSeconds, endSeconds, srtPath)
+	if err != nil {
+		fmt.Printf("ProcessVideo: SRT generation failed: %v\n", err)
+		// Fallback to no subtitles
+		return sp.processor.ProcessSegment(
+			ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
+	}
+	
+	fmt.Printf("ProcessVideo: SRT generated successfully: %s\n", srtPath)
+	// Process with SRT subtitles
+	return sp.processor.ProcessSegmentWithSubtitles(
+		ctx, videoPath, "data/temp", srtPath, segment.ID, segment.StartTime, segment.EndTime)
 }
 
 func parseTimeToSeconds(timeStr string) float64 {

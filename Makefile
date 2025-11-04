@@ -7,6 +7,7 @@ build:
 	go build -o bin/worker cmd/worker/main.go
 	go build -o bin/cli cmd/cli/main.go
 	go build -o bin/transcript cmd/transcript/main.go
+	go build -o bin/modern-subtitle cmd/modern-subtitle/main.go
 
 # Run server
 run:
@@ -19,6 +20,10 @@ worker:
 # Test transcript extraction
 transcript:
 	go run cmd/transcript/main.go -url $(URL)
+
+# Generate modern TikTok-style subtitles
+modern-subtitle:
+	go run cmd/modern-subtitle/main.go -url $(URL) -output $(OUTPUT)
 
 # Run tests
 test:

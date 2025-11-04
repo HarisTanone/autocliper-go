@@ -210,11 +210,14 @@ make logs
 - Supports VTT format parsing
 - Time-synchronized with video segments
 
-### Subtitle Embedding
-- Burns subtitles directly into video
-- Optimized font styling for TikTok
-- Bottom-positioned, readable text
-- Synchronized with audio
+### Modern TikTok-Style Subtitles
+- **Teks putih bersih** tanpa efek warna yang mengganggu
+- **5-8 kata per baris** untuk durasi natural
+- **Background transparan hitam** dengan BorderStyle=3
+- **Font modern Poppins SemiBold** ukuran 11
+- **Posisi tengah bawah** dengan margin 15px
+- **Format ASS** untuk kontrol penuh efek visual
+- **Auto-timing presisi** sinkron dengan audio
 
 ### Enhanced Caption Generation
 - Uses original transcript as context
@@ -228,6 +231,9 @@ make logs
 ```bash
 # Test caption extraction
 make transcript URL="https://youtube.com/watch?v=VIDEO_ID"
+
+# Test modern subtitle generation
+make modern-subtitle URL="https://youtube.com/watch?v=VIDEO_ID" OUTPUT="test.ass"
 
 # Test full processing
 ./bin/cli -cmd process -url "https://youtube.com/watch?v=VIDEO_ID"
