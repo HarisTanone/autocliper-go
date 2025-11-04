@@ -10,6 +10,18 @@ import (
 	"strings"
 )
 
+type Caption struct {
+	Text      string  `json:"text"`
+	StartTime float64 `json:"start_time"`
+	Duration  float64 `json:"duration"`
+}
+
+type VideoTranscript struct {
+	VideoID  string    `json:"video_id"`
+	Language string    `json:"language"`
+	Captions []Caption `json:"captions"`
+}
+
 type YtDlpExtractor struct{}
 
 func NewYtDlpExtractor() *YtDlpExtractor {

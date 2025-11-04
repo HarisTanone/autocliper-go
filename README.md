@@ -1,6 +1,6 @@
 # Auto Clipper Tools - YouTube to TikTok (Golang)
 
-Tools otomatis untuk mengambil konten dari YouTube, memproses dengan AI, dan memposting ke TikTok secara terjadwal.
+Tools otomatis untuk mengambil konten dari YouTube, memproses dengan AI, dan memposting ke TikTok secara terjadwal dengan subtitle embedding.
 
 **✨ Optimized untuk Gemini API Free Tier - 25 videos/hari dengan smart processing!**
 
@@ -16,7 +16,7 @@ go mod download
 
 # Setup environment
 cp .env.example .env
-# Edit .env dengan API keys (Gemini free tier supported!)
+# Edit .env dengan API keys
 
 # Initialize data files
 bash scripts/setup.sh
@@ -38,7 +38,7 @@ make worker
 - yt-dlp
 - YouTube Data API key
 - **Gemini AI API key (FREE TIER SUPPORTED!)**
-- TikTok Developer API credentials (optional for testing)
+- TikTok Developer API credentials (optional)
 
 ## 🛠️ Installation
 
@@ -61,32 +61,10 @@ pip install yt-dlp
 cp .env.example .env
 ```
 
-### 2. API Keys (Free Tier Friendly)
-```bash
-# Gemini AI (FREE)
-GEMINI_API_KEY=your_free_gemini_key
-GEMINI_RATE_LIMIT_RPM=5          # Free tier: 5 requests/minute
-GEMINI_RATE_LIMIT_RPD=25         # Free tier: 25 requests/day
-
-# YouTube API (FREE)
-YOUTUBE_API_KEY=your_youtube_key
-
-# TikTok API (for publishing)
-TIKTOK_CLIENT_KEY=your_tiktok_key
-```
-
-### 3. Optimal Video Duration
-```bash
-# Smart filtering for best results
-MIN_VIDEO_DURATION_SECONDS=300   # 5 minutes
-MAX_VIDEO_DURATION_SECONDS=900   # 15 minutes (optimal)
-PREFERRED_DURATION_SECONDS=600   # 10 minutes (sweet spot)
-```
-
-### 4. Configure Channels
+### 2. Configure Channels
 Edit `config/channels.json` - channels akan auto-filter video 5-15 menit untuk hasil optimal.
 
-### 5. Configure TikTok Accounts
+### 3. Configure TikTok Accounts
 Edit `config/accounts.json` untuk multi-account posting.
 
 ## 📊 Usage
@@ -103,6 +81,7 @@ make worker   # Run background worker
 ./bin/cli -cmd check-updates     # Check for new videos
 ./bin/cli -cmd queue-status      # Show queue status
 ./bin/cli -cmd health           # Health check
+./bin/cli -cmd process -url "https://youtube.com/watch?v=VIDEO_ID"  # Process specific video
 ```
 
 ### API Endpoints
@@ -112,6 +91,15 @@ POST /api/check-updates         # Trigger video check
 GET  /api/queue/status         # Queue status
 ```
 
+### Transcript Extraction
+```bash
+# Extract captions from YouTube video
+make transcript URL="https://youtube.com/watch?v=VIDEO_ID"
+
+# Or use binary directly
+./bin/transcript -url "https://youtube.com/watch?v=VIDEO_ID"
+```
+
 ## 🏗️ Architecture
 
 - **Server**: HTTP API for manual triggers and monitoring
@@ -119,18 +107,45 @@ GET  /api/queue/status         # Queue status
 - **Storage**: File-based JSON storage (no database required)
 - **AI**: Gemini AI with smart rate limiting and caching
 - **Processing**: Optimized for 5-15 minute videos (4-5 clips per video)
+- **Subtitles**: Automatic caption extraction and embedding
 - **Free Tier**: 25 videos/day = 100-125 clips/day
+
+## ✨ Fitur Utama
+
+- ✅ Monitoring otomatis channel YouTube untuk video baru
+- ✅ Analisis video menggunakan Gemini AI
+- ✅ **Ekstraksi subtitle otomatis dari YouTube**
+- ✅ **Embedding subtitle ke video clips**
+- ✅ Deteksi segment viral/menarik secara otomatis
+- ✅ Auto-cropping ke format TikTok (9:16)
+- ✅ Generate caption otomatis dengan AI
+- ✅ Multi-account TikTok support
+- ✅ File-based storage (no database needed)
+- ✅ Sequential processing dengan rate limiting
 
 ## 📁 Project Structure
 
 ```
 autocliper/
-├── cmd/           # Entry points
-├── config/        # Configuration files
-├── internal/      # Internal packages
-├── pkg/           # Shared packages
-├── data/          # Runtime data files
-└── logs/          # Log files
+├── cmd/                    # Entry points
+│   ├── server/            # HTTP server
+│   ├── worker/            # Background worker
+│   ├── cli/               # CLI commands
+│   └── transcript/        # Caption extraction tool
+├── config/                # Configuration files
+├── internal/              # Internal packages
+│   ├── ai/               # Gemini AI integration
+│   ├── download/         # Video downloader
+│   ├── monitoring/       # YouTube monitoring
+│   ├── processing/       # Video processing
+│   ├── publishing/       # TikTok publishing
+│   ├── storage/          # File storage
+│   ├── transcript/       # Caption extraction
+│   └── utils/            # Utilities
+├── pkg/                  # Shared packages
+│   └── ffmpeg/          # FFmpeg wrapper
+├── data/                 # Runtime data files
+└── logs/                 # Log files
 ```
 
 ## 🔧 Development
@@ -172,19 +187,12 @@ make logs
 5. **Video too long**: System auto-skips videos >15 minutes
 6. **File permissions**: Ensure write access to data/ and logs/ directories
 
-## 💡 Free Tier Tips
-
-- **Best video length**: 8-12 minutes (optimal clips)
-- **Processing time**: Videos processed sequentially with rate limiting
-- **Cache usage**: Analysis cached for 7 days, captions permanent
-- **Daily limit**: 25 videos max (Gemini free tier)
-- **Upgrade when**: Need >25 videos/day or faster processing
-
 ## 🎯 Expected Results
 
 ### Per Video (10 minutes)
 - **4-5 TikTok clips** (30-60 seconds each)
 - **AI-generated captions** with hashtags
+- **Embedded subtitles** in video
 - **Optimal segments** detected automatically
 - **Processing time**: ~2-3 minutes per video
 
@@ -194,6 +202,51 @@ make logs
 - **Smart scheduling** for optimal posting times
 - **Multi-account distribution**
 
+## 🎬 Subtitle Features
+
+### Automatic Caption Extraction
+- Extracts Indonesian/English captions from YouTube
+- Uses yt-dlp for reliable caption download
+- Supports VTT format parsing
+- Time-synchronized with video segments
+
+### Subtitle Embedding
+- Burns subtitles directly into video
+- Optimized font styling for TikTok
+- Bottom-positioned, readable text
+- Synchronized with audio
+
+### Enhanced Caption Generation
+- Uses original transcript as context
+- Generates more accurate TikTok captions
+- Maintains video essence in Indonesian
+- Smart hashtag generation
+
+## 🔧 Testing
+
+### Quick Test
+```bash
+# Test caption extraction
+make transcript URL="https://youtube.com/watch?v=VIDEO_ID"
+
+# Test full processing
+./bin/cli -cmd process -url "https://youtube.com/watch?v=VIDEO_ID"
+
+# Check results
+ls -la data/temp/
+cat data/posting_queue.json
+```
+
+### Expected Test Results
+1. Transcript saved to `data/transcripts/`
+2. Video clips with embedded subtitles in `data/temp/`
+3. Enhanced captions in posting queue
+4. Synchronized subtitle timing
+
 ## 📄 License
 
 MIT License
+
+---
+
+**Auto Clipper dengan Subtitle Embedding - Siap untuk TikTok! 🎯**

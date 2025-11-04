@@ -43,9 +43,20 @@ func main() {
 	// Initialize yt-dlp caption extractor
 	ytdlpExtractor := transcript.NewYtDlpExtractor()
 
-	processor := ffmpeg.NewProcessor(logger)
+	// Create processor with config
+	processorConfig := &ffmpeg.ProcessorConfig{
+		Preset:       cfg.FFmpegPreset,
+		CRF:          cfg.FFmpegCRF,
+		OutputWidth:  cfg.VideoOutputWidth,
+		OutputHeight: cfg.VideoOutputHeight,
+		FontName:     cfg.SubtitleFontName,
+		FontSize:     cfg.SubtitleFontSize,
+		MarginV:      cfg.SubtitleMarginV,
+		Outline:      cfg.SubtitleOutline,
+	}
+	processor := ffmpeg.NewProcessorWithConfig(logger, processorConfig)
 	sequentialProcessor := processing.NewSequentialProcessor(
-		downloader, analyzer, captionGen, ytdlpExtractor, processor, logger, 25)
+		downloader, analyzer, captionGen, ytdlpExtractor, processor, logger, cfg.DailyVideoLimit)
 	queue := publishing.NewQueue(store, logger)
 	tiktokClient := publishing.NewTikTokClient(cfg.TikTokClientKey, cfg.TikTokClientSecret, logger)
 

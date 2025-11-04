@@ -31,8 +31,6 @@ func NewYouTubeMonitor(apiKey string, store *storage.FileStore, logger *slog.Log
 }
 
 func (ym *YouTubeMonitor) CheckNewVideos(ctx context.Context) error {
-	filter := NewVideoFilter(ym.logger)
-	
 	for _, channel := range ym.channels {
 		if !channel.Enabled {
 			continue
@@ -47,7 +45,7 @@ func (ym *YouTubeMonitor) CheckNewVideos(ctx context.Context) error {
 		}
 		
 		for _, video := range videos {
-			if ym.isNewVideo(video.ID) && filter.ShouldProcessVideo(video, channel) && filter.CanProcessWithGemini(video) {
+			if ym.isNewVideo(video.ID) && ym.shouldProcessVideo(video, channel) {
 				ym.saveVideo(video, channel.ID)
 				ym.logger.Info("optimal video found",
 					slog.String("video_id", video.ID),
@@ -182,6 +180,20 @@ func parseInt(s string) int {
 		}
 	}
 	return result
+}
+
+func (ym *YouTubeMonitor) shouldProcessVideo(video storage.Video, channel storage.Channel) bool {
+	// Check duration
+	if video.Duration < channel.MinDuration || video.Duration > channel.MaxDuration {
+		return false
+	}
+	
+	// Check if recent (within 7 days)
+	if time.Since(video.PublishedAt) > 7*24*time.Hour {
+		return false
+	}
+	
+	return true
 }
 
 func (ym *YouTubeMonitor) saveVideo(video storage.Video, channelID string) {

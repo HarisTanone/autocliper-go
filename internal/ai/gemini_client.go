@@ -14,6 +14,56 @@ import (
 	"time"
 )
 
+type RateLimiter struct {
+	rpm   int
+	rpd   int
+	lastRequest time.Time
+	dailyCount  int
+	lastReset   time.Time
+	mu          sync.Mutex
+}
+
+func NewRateLimiter(rpm, rpd int) *RateLimiter {
+	return &RateLimiter{
+		rpm: rpm,
+		rpd: rpd,
+		lastReset: time.Now(),
+	}
+}
+
+func (rl *RateLimiter) Wait(ctx context.Context) error {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+	
+	// Reset daily counter if needed
+	if time.Since(rl.lastReset) >= 24*time.Hour {
+		rl.dailyCount = 0
+		rl.lastReset = time.Now()
+	}
+	
+	// Check daily limit
+	if rl.dailyCount >= rl.rpd {
+		return fmt.Errorf("daily rate limit exceeded")
+	}
+	
+	// Check per-minute limit
+	sinceLastRequest := time.Since(rl.lastRequest)
+	minInterval := time.Minute / time.Duration(rl.rpm)
+	
+	if sinceLastRequest < minInterval {
+		waitTime := minInterval - sinceLastRequest
+		select {
+		case <-time.After(waitTime):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	
+	rl.lastRequest = time.Now()
+	rl.dailyCount++
+	return nil
+}
+
 type GeminiClient struct {
 	apiKey        string
 	analysisModel string
@@ -24,6 +74,8 @@ type GeminiClient struct {
 	cache         map[string]interface{}
 	cacheMu       sync.RWMutex
 	lastProcessed time.Time
+	processedToday int
+	lastReset     time.Time
 }
 
 func NewGeminiClient(apiKey, analysisModel, captionModel string, logger *slog.Logger) *GeminiClient {
@@ -35,13 +87,14 @@ func NewGeminiClient(apiKey, analysisModel, captionModel string, logger *slog.Lo
 		client:        &http.Client{Timeout: 60 * time.Second},
 		rateLimiter:   NewRateLimiter(5, 25),
 		cache:         make(map[string]interface{}),
+		lastReset:     time.Now(),
 	}
 }
 
 func (gc *GeminiClient) AnalyzeVideo(ctx context.Context, videoID, videoURL string) (*storage.Analysis, error) {
-	// Check daily limit (1 video per day)
+	// Check daily limit
 	if !gc.canProcessToday() {
-		return nil, fmt.Errorf("daily limit reached: only 1 video per day allowed")
+		return nil, fmt.Errorf("daily limit reached")
 	}
 
 	// Check cache first
@@ -102,8 +155,8 @@ Jangan sertakan teks lain selain JSON.`, videoURL, videoURL)
 		return nil, err
 	}
 
-	// Parse Indonesian format response
-	analysis, err := gc.parseIndonesianResponse(response, videoID, videoURL)
+	// Parse response
+	analysis, err := gc.parseResponse(response, videoID, videoURL)
 	if err != nil {
 		return nil, err
 	}
@@ -270,4 +323,52 @@ func (gc *GeminiClient) makeRequest(ctx context.Context, prompt, model string) (
 	}
 
 	return text, nil
+}
+
+func (gc *GeminiClient) canProcessToday() bool {
+	if time.Since(gc.lastReset) >= 24*time.Hour {
+		gc.processedToday = 0
+		gc.lastReset = time.Now()
+	}
+	return gc.processedToday < 25
+}
+
+func (gc *GeminiClient) markProcessedToday() {
+	gc.processedToday++
+}
+
+func (gc *GeminiClient) parseResponse(response, videoID, videoURL string) (*storage.Analysis, error) {
+	// Simple JSON parsing for Indonesian format
+	var result struct {
+		KlipPotensial []struct {
+			NomorKlip int    `json:"nomor_klip"`
+			Judul     string `json:"judul"`
+			Isi       string `json:"isi"`
+			Mulai     string `json:"mulai"`
+			Selesai   string `json:"selesai"`
+		} `json:"klip_potensial"`
+	}
+	
+	if err := json.Unmarshal([]byte(response), &result); err != nil {
+		return nil, fmt.Errorf("failed to parse response: %w", err)
+	}
+	
+	analysis := &storage.Analysis{
+		VideoID:    videoID,
+		Title:      "Analyzed Video",
+		AnalyzedAt: time.Now(),
+		Segments:   []storage.Segment{},
+	}
+	
+	for _, klip := range result.KlipPotensial {
+		segment := storage.Segment{
+			ID:        klip.NomorKlip,
+			StartTime: klip.Mulai,
+			EndTime:   klip.Selesai,
+			Reason:    klip.Isi,
+		}
+		analysis.Segments = append(analysis.Segments, segment)
+	}
+	
+	return analysis, nil
 }

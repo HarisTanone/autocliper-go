@@ -3,6 +3,7 @@ package config
 import (
 	"encoding/json"
 	"os"
+	"strconv"
 	"github.com/joho/godotenv"
 	"autocliper/internal/storage"
 )
@@ -35,6 +36,21 @@ type Config struct {
 	EnableMetrics         bool
 	HealthCheckPort       string
 	AlertWebhookURL       string
+	// Processing Settings
+	DailyVideoLimit       int
+	MinVideoDuration      int
+	MaxVideoDuration      int
+	PreferredDuration     int
+	// Subtitle Settings
+	SubtitleFontName      string
+	SubtitleFontSize      int
+	SubtitleMarginV       int
+	SubtitleOutline       int
+	// FFmpeg Settings
+	FFmpegPreset          string
+	FFmpegCRF             int
+	VideoOutputWidth      int
+	VideoOutputHeight     int
 }
 
 func Load() (*Config, error) {
@@ -68,6 +84,21 @@ func Load() (*Config, error) {
 		EnableMetrics:         getEnvBool("ENABLE_METRICS", true),
 		HealthCheckPort:       getEnv("HEALTH_CHECK_PORT", "8081"),
 		AlertWebhookURL:       getEnv("ALERT_WEBHOOK_URL", ""),
+		// Processing Settings
+		DailyVideoLimit:       getEnvInt("DAILY_VIDEO_LIMIT", 25),
+		MinVideoDuration:      getEnvInt("MIN_VIDEO_DURATION_SECONDS", 300),
+		MaxVideoDuration:      getEnvInt("MAX_VIDEO_DURATION_SECONDS", 900),
+		PreferredDuration:     getEnvInt("PREFERRED_DURATION_SECONDS", 600),
+		// Subtitle Settings
+		SubtitleFontName:      getEnv("SUBTITLE_FONT_NAME", "Arial Bold"),
+		SubtitleFontSize:      getEnvInt("SUBTITLE_FONT_SIZE", 14),
+		SubtitleMarginV:       getEnvInt("SUBTITLE_MARGIN_V", 60),
+		SubtitleOutline:       getEnvInt("SUBTITLE_OUTLINE", 2),
+		// FFmpeg Settings
+		FFmpegPreset:          getEnv("FFMPEG_PRESET", "ultrafast"),
+		FFmpegCRF:             getEnvInt("FFMPEG_CRF", 28),
+		VideoOutputWidth:      getEnvInt("VIDEO_OUTPUT_WIDTH", 1080),
+		VideoOutputHeight:     getEnvInt("VIDEO_OUTPUT_HEIGHT", 1920),
 	}, nil
 }
 
@@ -106,8 +137,9 @@ func getEnv(key, defaultValue string) string {
 
 func getEnvInt(key string, defaultValue int) int {
 	if value := os.Getenv(key); value != "" {
-		// Simple conversion, in production use strconv.Atoi
-		return defaultValue
+		if intValue, err := strconv.Atoi(value); err == nil {
+			return intValue
+		}
 	}
 	return defaultValue
 }

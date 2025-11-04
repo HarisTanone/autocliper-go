@@ -10,10 +10,41 @@ import (
 
 type Processor struct {
 	logger *slog.Logger
+	config *ProcessorConfig
+}
+
+type ProcessorConfig struct {
+	Preset       string
+	CRF          int
+	OutputWidth  int
+	OutputHeight int
+	FontName     string
+	FontSize     int
+	MarginV      int
+	Outline      int
 }
 
 func NewProcessor(logger *slog.Logger) *Processor {
-	return &Processor{logger: logger}
+	return &Processor{
+		logger: logger,
+		config: &ProcessorConfig{
+			Preset:       "ultrafast",
+			CRF:          28,
+			OutputWidth:  1080,
+			OutputHeight: 1920,
+			FontName:     "Poppins SemiBold",
+			FontSize:     12,
+			MarginV:      15,
+			Outline:      1,
+		},
+	}
+}
+
+func NewProcessorWithConfig(logger *slog.Logger, config *ProcessorConfig) *Processor {
+	return &Processor{
+		logger: logger,
+		config: config,
+	}
 }
 
 func (p *Processor) CutSegment(ctx context.Context, inputPath, outputPath, startTime, endTime string) error {
@@ -47,10 +78,10 @@ func (p *Processor) CutSegment(ctx context.Context, inputPath, outputPath, start
 func (p *Processor) CropToVertical(ctx context.Context, inputPath, outputPath string) error {
 	cmd := exec.CommandContext(ctx, "ffmpeg",
 		"-i", inputPath,
-		"-vf", "crop=ih*9/16:ih,scale=1080:1920",
+		"-vf", fmt.Sprintf("crop=ih*9/16:ih,scale=%d:%d", p.config.OutputWidth, p.config.OutputHeight),
 		"-c:a", "copy",
-		"-preset", "ultrafast",
-		"-crf", "28",
+		"-preset", p.config.Preset,
+		"-crf", fmt.Sprintf("%d", p.config.CRF),
 		outputPath,
 		"-y",
 	)
@@ -115,12 +146,12 @@ func (p *Processor) CropToVerticalWithSubtitles(ctx context.Context, inputPath, 
 	cmd := exec.CommandContext(ctx, "ffmpeg",
 		"-i", inputPath,
 		"-vf", fmt.Sprintf(
-			"crop=ih*9/16:ih,scale=1080:1920,subtitles=%s:force_style='FontName=Poppins SemiBold,FontSize=11,PrimaryColour=&H00FFFFFF,Outline=0.5,Shadow=0.4,Alignment=2,MarginV=12,Spacing=1.2,BackColour=&H00000000,BorderStyle=1'",
-			srtPath,
+			"crop=ih*9/16:ih,scale=%d:%d,subtitles=%s:force_style='FontName=%s,FontSize=%d,PrimaryColour=&Hffffff,OutlineColour=&H000000,Outline=%d,Shadow=1,Alignment=2,MarginV=%d,Spacing=1'",
+			p.config.OutputWidth, p.config.OutputHeight, srtPath, p.config.FontName, p.config.FontSize, p.config.Outline, p.config.MarginV,
 		),
 		"-c:a", "copy",
-		"-preset", "ultrafast",
-		"-crf", "28",
+		"-preset", p.config.Preset,
+		"-crf", fmt.Sprintf("%d", p.config.CRF),
 		outputPath,
 		"-y",
 	)
