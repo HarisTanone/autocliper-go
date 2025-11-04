@@ -2,45 +2,51 @@ package processing
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"time"
 	"autocliper/internal/storage"
 	"autocliper/internal/ai"
 	"autocliper/internal/download"
+	"autocliper/internal/transcript"
 	"autocliper/pkg/ffmpeg"
 )
 
 type SequentialProcessor struct {
-	downloader    *download.Downloader
-	analyzer      *ai.Analyzer
-	captionGen    *ai.CaptionGenerator
-	processor     *ffmpeg.Processor
-	logger        *slog.Logger
-	dailyLimit    int
-	processedToday int
-	lastReset     time.Time
+	downloader       *download.Downloader
+	analyzer         *ai.Analyzer
+	captionGen       *ai.CaptionGenerator
+	captionExtractor *transcript.YtDlpExtractor
+	processor        *ffmpeg.Processor
+	logger           *slog.Logger
+	dailyLimit       int
+	processedToday   int
+	lastReset        time.Time
 }
 
 func NewSequentialProcessor(
 	downloader *download.Downloader,
 	analyzer *ai.Analyzer,
 	captionGen *ai.CaptionGenerator,
+	captionExtractor *transcript.YtDlpExtractor,
 	processor *ffmpeg.Processor,
 	logger *slog.Logger,
 	dailyLimit int,
 ) *SequentialProcessor {
 	return &SequentialProcessor{
-		downloader:  downloader,
-		analyzer:    analyzer,
-		captionGen:  captionGen,
-		processor:   processor,
-		logger:      logger,
-		dailyLimit:  dailyLimit,
-		lastReset:   time.Now(),
+		downloader:       downloader,
+		analyzer:         analyzer,
+		captionGen:       captionGen,
+		captionExtractor: captionExtractor,
+		processor:        processor,
+		logger:           logger,
+		dailyLimit:       dailyLimit,
+		lastReset:        time.Now(),
 	}
 }
 
 func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.Video) error {
+	fmt.Printf("ProcessVideo: Starting for video %s\n", video.ID)
 	// Check daily limit
 	if sp.shouldResetCounter() {
 		sp.processedToday = 0
@@ -54,37 +60,105 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 		return nil
 	}
 	
+	fmt.Printf("ProcessVideo: Starting sequential processing for %s\n", video.ID)
 	sp.logger.Info("processing video sequentially",
 		slog.String("video_id", video.ID),
 		slog.String("title", video.Title))
 	
 	// Download video
+	fmt.Printf("ProcessVideo: Starting download for %s\n", video.ID)
 	videoPath, err := sp.downloader.Download(ctx, video.URL, video.ID)
 	if err != nil {
+		fmt.Printf("ProcessVideo: Download failed: %v\n", err)
 		return err
+	}
+	fmt.Printf("ProcessVideo: Download completed: %s\n", videoPath)
+	
+	// Extract YouTube captions/subtitles
+	fmt.Printf("ProcessVideo: Starting caption extraction for %s\n", video.ID)
+	var videoTranscript *transcript.VideoTranscript
+	if sp.captionExtractor != nil {
+		videoTranscript, err = sp.captionExtractor.ExtractCaptions(video.URL)
+		if err != nil {
+			fmt.Printf("ProcessVideo: Caption extraction failed: %v\n", err)
+			sp.logger.Warn("caption extraction failed",
+				slog.String("video_id", video.ID),
+				slog.String("error", err.Error()))
+		} else {
+			fmt.Printf("ProcessVideo: Caption extraction completed, found %d captions\n", len(videoTranscript.Captions))
+		}
 	}
 	
 	// Analyze with AI (rate limited)
+	fmt.Printf("ProcessVideo: Starting AI analysis for %s\n", video.ID)
 	analysis, err := sp.analyzer.AnalyzeVideo(ctx, video)
 	if err != nil {
+		fmt.Printf("ProcessVideo: AI analysis failed: %v\n", err)
 		return err
 	}
+	fmt.Printf("ProcessVideo: AI analysis completed, found %d segments\n", len(analysis.Segments))
 	
 	// Process each segment sequentially
-	for _, segment := range analysis.Segments {
-		// Generate caption (rate limited)
-		caption, err := sp.captionGen.GenerateCaption(ctx, segment, video.ChannelID)
+	fmt.Printf("ProcessVideo: Starting to process %d segments\n", len(analysis.Segments))
+	for i, segment := range analysis.Segments {
+		fmt.Printf("ProcessVideo: Processing segment %d/%d (ID: %d)\n", i+1, len(analysis.Segments), segment.ID)
+		// Get original transcript for this segment
+		var originalText string
+		if videoTranscript != nil {
+			startTime := parseTimeToSeconds(segment.StartTime)
+			endTime := parseTimeToSeconds(segment.EndTime)
+			originalText = sp.captionExtractor.GetCaptionForTimeRange(videoTranscript, startTime, endTime)
+		}
+		
+		// Generate caption (rate limited) with original transcript context
+		fmt.Printf("ProcessVideo: Generating caption for segment %d\n", segment.ID)
+		caption, err := sp.captionGen.GenerateCaptionWithTranscript(ctx, segment, video.ChannelID, originalText)
 		if err != nil {
+			fmt.Printf("ProcessVideo: Caption generation failed for segment %d: %v\n", segment.ID, err)
 			sp.logger.Error("caption generation failed",
 				slog.String("video_id", video.ID),
 				slog.Int("segment_id", segment.ID),
 				slog.String("error", err.Error()))
 			continue
 		}
+		fmt.Printf("ProcessVideo: Caption generated for segment %d\n", segment.ID)
 		
-		// Process video segment
-		clipPath, err := sp.processor.ProcessSegment(
-			ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
+		// Process video segment with subtitles if available
+		var clipPath string
+		if videoTranscript != nil {
+			// Generate SRT file for this segment
+			srtGenerator := transcript.NewSRTGenerator()
+			startSeconds := parseTimeToSeconds(segment.StartTime)
+			endSeconds := parseTimeToSeconds(segment.EndTime)
+			srtPath := fmt.Sprintf("data/temp/subtitle_%d.srt", segment.ID)
+			
+			fmt.Printf("ProcessVideo: Generating SRT for segment %d (%.2f-%.2f seconds)\n", segment.ID, startSeconds, endSeconds)
+			err := srtGenerator.GenerateSRT(videoTranscript, startSeconds, endSeconds, srtPath)
+			if err != nil {
+				fmt.Printf("ProcessVideo: SRT generation failed: %v\n", err)
+				sp.logger.Warn("SRT generation failed",
+					slog.String("video_id", video.ID),
+					slog.Int("segment_id", segment.ID),
+					slog.String("error", err.Error()))
+				// Fallback to no subtitles
+				clipPath, err = sp.processor.ProcessSegment(
+					ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
+			} else {
+				fmt.Printf("ProcessVideo: SRT generated successfully: %s\n", srtPath)
+				// Process with subtitles
+				fmt.Printf("ProcessVideo: Processing video segment %d with subtitles\n", segment.ID)
+				clipPath, err = sp.processor.ProcessSegmentWithSubtitles(
+					ctx, videoPath, "data/temp", srtPath, segment.ID, segment.StartTime, segment.EndTime)
+				fmt.Printf("ProcessVideo: Video processing completed for segment %d\n", segment.ID)
+			}
+		} else {
+			// No transcript available, process without subtitles
+			fmt.Printf("ProcessVideo: Processing video segment %d without subtitles\n", segment.ID)
+			clipPath, err = sp.processor.ProcessSegment(
+				ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
+			fmt.Printf("ProcessVideo: Video processing completed for segment %d\n", segment.ID)
+		}
+		
 		if err != nil {
 			sp.logger.Error("segment processing failed",
 				slog.String("video_id", video.ID),
@@ -93,11 +167,13 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 			continue
 		}
 		
+		fmt.Printf("ProcessVideo: Segment %d completed successfully\n", segment.ID)
 		sp.logger.Info("segment processed",
 			slog.String("video_id", video.ID),
 			slog.Int("segment_id", segment.ID),
 			slog.String("clip_path", clipPath),
-			slog.String("caption", caption))
+			slog.String("caption", caption),
+			slog.String("original_text", originalText))
 	}
 	
 	sp.processedToday++
@@ -111,4 +187,14 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 
 func (sp *SequentialProcessor) shouldResetCounter() bool {
 	return time.Since(sp.lastReset) >= 24*time.Hour
+}
+
+func parseTimeToSeconds(timeStr string) float64 {
+	// Parse time format like "00:02:15" to seconds
+	var hours, minutes, seconds float64
+	n, _ := fmt.Sscanf(timeStr, "%f:%f:%f", &hours, &minutes, &seconds)
+	if n != 3 {
+		return 0
+	}
+	return hours*3600 + minutes*60 + seconds
 }

@@ -1,76 +1,98 @@
 package main
 
 import (
+	"autocliper/config"
+	"autocliper/internal/ai"
+	"autocliper/internal/download"
+	"autocliper/internal/monitoring"
+	"autocliper/internal/processing"
+	"autocliper/internal/publishing"
+	"autocliper/internal/storage"
+	"autocliper/internal/transcript"
+	"autocliper/internal/utils"
+	"autocliper/pkg/ffmpeg"
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
-	"autocliper/config"
-	"autocliper/internal/utils"
-	"autocliper/internal/storage"
-	"autocliper/internal/monitoring"
-	"autocliper/internal/download"
-	"autocliper/internal/ai"
-	"autocliper/internal/processing"
-	"autocliper/internal/publishing"
-	"autocliper/pkg/ffmpeg"
 )
 
 func main() {
+	fmt.Println("Starting worker...")
 	cfg, err := config.Load()
 	if err != nil {
 		panic(err)
 	}
-	
+
+	fmt.Println("Config loaded")
 	logger := utils.SetupLogger(cfg.LogLevel)
 	store := storage.NewFileStore(logger)
-	
+	fmt.Println("Logger and store initialized")
+
 	// Initialize services
-	_ = download.NewDownloader(logger, cfg.TempDir)
-	_ = ai.NewGeminiClient(cfg.GeminiAPIKey, "gemini-1.5-pro", "gemini-1.5-flash", logger)
+	fmt.Println("Initializing services...")
+	downloader := download.NewDownloader(logger, cfg.TempDir)
+	geminiClient := ai.NewGeminiClient(cfg.GeminiAPIKey, "gemini-2.5-flash", "gemini-2.5-flash", logger)
+	analyzer := ai.NewAnalyzer(geminiClient, store, logger)
+	captionGen := ai.NewCaptionGenerator(geminiClient, store, logger)
+	fmt.Println("Services initialized")
+
+	// Initialize yt-dlp caption extractor
+	ytdlpExtractor := transcript.NewYtDlpExtractor()
+
 	processor := ffmpeg.NewProcessor(logger)
-	workerPool := processing.NewWorkerPool(cfg.MaxWorkers, logger, processor)
+	sequentialProcessor := processing.NewSequentialProcessor(
+		downloader, analyzer, captionGen, ytdlpExtractor, processor, logger, 25)
 	queue := publishing.NewQueue(store, logger)
 	tiktokClient := publishing.NewTikTokClient(cfg.TikTokClientKey, cfg.TikTokClientSecret, logger)
-	
+
+	fmt.Println("Loading channels and accounts...")
 	channels, _ := config.LoadChannels()
 	accounts, _ := config.LoadAccounts()
-	
+
+	fmt.Println("Creating YouTube monitor...")
 	monitor, _ := monitoring.NewYouTubeMonitor(cfg.YoutubeAPIKey, store, logger, channels)
-	
+	fmt.Println("Monitor created")
+
+	fmt.Println("Setting up context...")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	
-	// Start worker pool
-	workerPool.Start(ctx)
-	defer workerPool.Stop()
-	
+	fmt.Println("Context ready")
+
+	// Sequential processor is ready
+
+	fmt.Println("Starting tickers...")
 	// Start monitoring ticker
 	ticker := time.NewTicker(time.Duration(cfg.CheckIntervalMinutes) * time.Minute)
 	defer ticker.Stop()
-	
+
 	// Start publishing ticker
 	publishTicker := time.NewTicker(1 * time.Minute)
 	defer publishTicker.Stop()
-	
+	fmt.Println("Tickers started")
+
 	// Graceful shutdown
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
-	
+
+	fmt.Println("Worker starting main loop...")
 	logger.Info("worker started")
-	
+
 	// Process pending videos on startup
-	go processPendingVideos(ctx, store, logger)
-	
+	fmt.Println("Starting pending video processing...")
+	go processPendingVideosSequential(ctx, store, logger, sequentialProcessor)
+	fmt.Println("Pending video processing goroutine started")
+
 	for {
 		select {
 		case <-ticker.C:
 			monitor.CheckNewVideos(ctx)
-			// Process any new pending videos
-			go processPendingVideos(ctx, store, logger)
-			
+			// Process any new pending videos with sequential processor
+			go processPendingVideosSequential(ctx, store, logger, sequentialProcessor)
+
 		case <-publishTicker.C:
 			if item := queue.GetNext(); item != nil {
 				go func(item *storage.QueueItem) {
@@ -82,11 +104,11 @@ func main() {
 							break
 						}
 					}
-					
+
 					err := tiktokClient.PublishVideo(ctx, account, item.ClipPath, item.Caption)
 					if err != nil {
 						queue.Fail(item.ID, item.RetryCount+1)
-						logger.Error("publish failed", 
+						logger.Error("publish failed",
 							slog.String("item_id", item.ID),
 							slog.String("error", err.Error()))
 					} else {
@@ -96,74 +118,69 @@ func main() {
 					}
 				}(item)
 			}
-			
-		case result := <-workerPool.Results():
-			logger.Info("processing completed",
-				slog.String("video_id", result.VideoID),
-				slog.Int("clips", len(result.Clips)))
-			
+
+		// Sequential processing doesn't use channels
+
 		case <-sigChan:
 			logger.Info("shutdown signal received")
 			return
-			
+
 		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-func processPendingVideos(ctx context.Context, store *storage.FileStore, logger *slog.Logger) {
+func processPendingVideosSequential(ctx context.Context, store *storage.FileStore, logger *slog.Logger, processor *processing.SequentialProcessor) {
+	fmt.Println("processPendingVideosSequential: Starting...")
 	var data struct {
 		Videos []storage.Video `json:"videos"`
 	}
-	
+
+	fmt.Println("processPendingVideosSequential: Reading videos.json...")
 	if err := store.ReadJSON("data/videos.json", &data); err != nil {
 		logger.Error("failed to read videos", slog.String("error", err.Error()))
+		fmt.Printf("processPendingVideosSequential: Error reading videos.json: %v\n", err)
 		return
 	}
-	
+	fmt.Printf("processPendingVideosSequential: Found %d videos\n", len(data.Videos))
+
 	for i, video := range data.Videos {
-		if video.Status == "pending" && !video.Processed {
+		fmt.Printf("processPendingVideosSequential: Checking video %d: %s (status: %s, processed: %v)\n", i, video.ID, video.Status, video.Processed)
+		if video.Status == "pending" {
+			fmt.Printf("processPendingVideosSequential: Processing video %s\n", video.ID)
 			logger.Info("processing pending video",
 				slog.String("video_id", video.ID),
 				slog.String("title", video.Title))
-			
+
 			// Update status to processing
 			data.Videos[i].Status = "processing"
 			store.WriteJSON("data/videos.json", data)
-			
-			// Actual AI processing with retry
-			geminiClient := ai.NewGeminiClient(
-				os.Getenv("GEMINI_API_KEY"),
-				os.Getenv("GEMINI_MODEL_ANALYSIS"),
-				os.Getenv("GEMINI_MODEL_CAPTION"),
-				logger)
-			
-			analyzer := ai.NewAnalyzer(geminiClient, store, logger)
-			analysis, err := analyzer.AnalyzeVideo(ctx, video)
+
+			// Process with sequential processor (includes caption extraction)
+			err := processor.ProcessVideo(ctx, video)
 			if err != nil {
-				logger.Warn("analysis failed, waiting before retry", 
+				logger.Warn("processing failed, waiting before retry",
 					slog.String("video_id", video.ID),
 					slog.String("error", err.Error()))
-				
-				// Wait 2 minutes before retry (Gemini overload)
+
+				// Wait 2 minutes before retry
 				time.Sleep(2 * time.Minute)
-				
+
 				// Reset status to pending for retry
 				data.Videos[i].Status = "pending"
 				store.WriteJSON("data/videos.json", data)
 				return
 			}
-			
-			logger.Info("video processing completed",
-				slog.String("video_id", video.ID),
-				slog.Int("segments", len(analysis.Segments)))
-			
+
+			logger.Info("video processing completed with captions",
+				slog.String("video_id", video.ID))
+
 			// Update to completed
 			data.Videos[i].Status = "completed"
 			data.Videos[i].Processed = true
 			store.WriteJSON("data/videos.json", data)
-			
+
 			break // Process one video at a time
 		}
 	}

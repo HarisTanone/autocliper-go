@@ -6,6 +6,7 @@ build:
 	go build -o bin/server cmd/server/main.go
 	go build -o bin/worker cmd/worker/main.go
 	go build -o bin/cli cmd/cli/main.go
+	go build -o bin/transcript cmd/transcript/main.go
 
 # Run server
 run:
@@ -14,6 +15,10 @@ run:
 # Run worker
 worker:
 	go run cmd/worker/main.go
+
+# Test transcript extraction
+transcript:
+	go run cmd/transcript/main.go -url $(URL)
 
 # Run tests
 test:

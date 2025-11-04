@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"crypto/md5"
 	"fmt"
 	"log/slog"
 	"autocliper/internal/storage"
@@ -22,7 +23,11 @@ func NewCaptionGenerator(client *GeminiClient, store *storage.FileStore, logger 
 }
 
 func (cg *CaptionGenerator) GenerateCaption(ctx context.Context, segment storage.Segment, topic string) (string, error) {
-	cacheKey := fmt.Sprintf("%d_%s", segment.ID, topic)
+	return cg.GenerateCaptionWithTranscript(ctx, segment, topic, "")
+}
+
+func (cg *CaptionGenerator) GenerateCaptionWithTranscript(ctx context.Context, segment storage.Segment, topic, originalText string) (string, error) {
+	cacheKey := fmt.Sprintf("%d_%s_%s", segment.ID, topic, hashString(originalText))
 	
 	// Check cache
 	if cached := cg.getCachedCaption(cacheKey); cached != "" {
@@ -30,8 +35,8 @@ func (cg *CaptionGenerator) GenerateCaption(ctx context.Context, segment storage
 		return cached, nil
 	}
 	
-	// Generate new caption
-	caption, err := cg.client.GenerateCaption(ctx, segment, topic)
+	// Generate new caption with transcript context
+	caption, err := cg.client.GenerateCaptionWithTranscript(ctx, segment, topic, originalText)
 	if err != nil {
 		return "", err
 	}
@@ -39,9 +44,10 @@ func (cg *CaptionGenerator) GenerateCaption(ctx context.Context, segment storage
 	// Cache result
 	cg.cacheCaption(cacheKey, caption)
 	
-	cg.logger.Info("caption generated",
+	cg.logger.Info("caption generated with transcript",
 		slog.Int("segment_id", segment.ID),
-		slog.String("topic", topic))
+		slog.String("topic", topic),
+		slog.Bool("has_transcript", originalText != ""))
 	
 	return caption, nil
 }
@@ -65,4 +71,11 @@ func (cg *CaptionGenerator) cacheCaption(key, caption string) {
 	
 	cache[key] = caption
 	cg.store.WriteJSON("data/captions_cache.json", cache)
+}
+
+func hashString(s string) string {
+	if s == "" {
+		return "empty"
+	}
+	return fmt.Sprintf("%x", md5.Sum([]byte(s)))[:8]
 }

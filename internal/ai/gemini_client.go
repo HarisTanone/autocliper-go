@@ -124,7 +124,11 @@ Jangan sertakan teks lain selain JSON.`, videoURL, videoURL)
 }
 
 func (gc *GeminiClient) GenerateCaption(ctx context.Context, segment storage.Segment, topic string) (string, error) {
-	cacheKey := fmt.Sprintf("caption_%d_%s", segment.ID, topic)
+	return gc.GenerateCaptionWithTranscript(ctx, segment, topic, "")
+}
+
+func (gc *GeminiClient) GenerateCaptionWithTranscript(ctx context.Context, segment storage.Segment, topic, originalText string) (string, error) {
+	cacheKey := fmt.Sprintf("caption_%d_%s_%s", segment.ID, topic, hashString(originalText))
 
 	// Check cache
 	gc.cacheMu.RLock()
@@ -139,7 +143,21 @@ func (gc *GeminiClient) GenerateCaption(ctx context.Context, segment storage.Seg
 		return "", fmt.Errorf("rate limit exceeded: %w", err)
 	}
 
-	prompt := fmt.Sprintf(`Generate viral TikTok caption for %s topic. Max 150 chars with hashtags.`, topic)
+	var prompt string
+	if originalText != "" {
+		prompt = fmt.Sprintf(`Generate viral TikTok caption for %s topic based on this content:
+
+"%s"
+
+Requirements:
+- Max 150 characters
+- Include relevant hashtags
+- Make it engaging and viral
+- Use Indonesian language
+- Keep the essence of the original content`, topic, originalText)
+	} else {
+		prompt = fmt.Sprintf(`Generate viral TikTok caption for %s topic. Max 150 chars with hashtags in Indonesian.`, topic)
+	}
 
 	caption, err := gc.makeRequest(ctx, prompt, gc.captionModel)
 	if err != nil {
