@@ -1,27 +1,14 @@
 {
   "accounts": [
     {
-      "id": "tiktok_motivasi_1",
-      "username": "@motivasiharianid",
-      "access_token": "your_access_token_here",
-      "refresh_token": "your_refresh_token_here",
+      "id": "tiktok_user_kopiitam_sachet",
+      "username": "@kopiitam_sachet",
+      "access_token": "sandbox_token_kopiitam_sachet_12345",
+      "refresh_token": "sandbox_refresh_kopiitam_sachet_12345",
       "token_expires_at": "2024-12-31T23:59:59Z",
-      "topics": ["motivasi", "inspirasi"],
-      "posting_times": ["07:00", "12:00", "19:00", "21:00"],
-      "timezone": "Asia/Jakarta",
+      "topics": ["motivasi", "bisnis"],
+      "posting_times": ["07:00", "19:00"],
       "max_posts_per_day": 4,
-      "enabled": true
-    },
-    {
-      "id": "tiktok_bisnis_1",
-      "username": "@tipsbisnisku",
-      "access_token": "your_access_token_here",
-      "refresh_token": "your_refresh_token_here",
-      "token_expires_at": "2024-12-31T23:59:59Z",
-      "topics": ["bisnis", "entrepreneur"],
-      "posting_times": ["08:00", "13:00", "20:00"],
-      "timezone": "Asia/Jakarta",
-      "max_posts_per_day": 3,
       "enabled": true
     }
   ]

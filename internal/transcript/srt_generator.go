@@ -14,7 +14,13 @@ func NewSRTGenerator() *SRTGenerator {
 }
 
 func (sg *SRTGenerator) GenerateSRT(transcript *VideoTranscript, startTime, endTime float64, outputPath string) error {
-	fmt.Printf("SRT Generator: Processing %d captions for time range %.2f-%.2f\n", len(transcript.Captions), startTime, endTime)
+	// Add buffer to capture complete conversations
+	bufferTime := 3.0 // 3 seconds buffer
+	extendedStart := startTime - bufferTime
+	extendedEnd := endTime + bufferTime
+	
+	fmt.Printf("SRT Generator: Processing %d captions for time range %.2f-%.2f (extended: %.2f-%.2f)\n", 
+		len(transcript.Captions), startTime, endTime, extendedStart, extendedEnd)
 	var srtContent strings.Builder
 	counter := 1
 
@@ -27,20 +33,23 @@ func (sg *SRTGenerator) GenerateSRT(transcript *VideoTranscript, startTime, endT
 			fmt.Printf("SRT Debug: Caption %d: %.2f-%.2f: %s\n", i, caption.StartTime, captionEnd, caption.Text[:min(50, len(caption.Text))])
 		}
 		
-		// Check if caption overlaps with segment time range
-		if caption.StartTime <= endTime && captionEnd >= startTime {
+		// Check if caption overlaps with extended time range
+		if caption.StartTime <= extendedEnd && captionEnd >= extendedStart {
 			matched++
-			// Adjust times relative to segment start (no buffer needed)
+			// Adjust times relative to segment start
 			adjustedStart := caption.StartTime - startTime
 			adjustedEnd := captionEnd - startTime
 			
-			// Ensure times are within reasonable bounds
-			if adjustedStart < 0 {
-				adjustedStart = 0
+			// Allow negative start times for captions that begin before segment
+			if adjustedStart < -bufferTime {
+				adjustedStart = -bufferTime
 			}
-			if adjustedEnd > (endTime - startTime) {
-				adjustedEnd = endTime - startTime
+			// Allow end times beyond segment for captions that continue after
+			if adjustedEnd > (endTime - startTime + bufferTime) {
+				adjustedEnd = endTime - startTime + bufferTime
 			}
+			
+
 			
 			// Skip if duration becomes invalid
 			if adjustedEnd <= adjustedStart {

@@ -21,6 +21,7 @@ type SequentialProcessor struct {
 	captionExtractor *transcript.YtDlpExtractor
 	subtitleGen      *subtitle.ModernSubtitleGenerator
 	processor        *ffmpeg.Processor
+	store            *storage.SupabaseREST
 	logger           *slog.Logger
 	dailyLimit       int
 	processedToday   int
@@ -33,6 +34,7 @@ func NewSequentialProcessor(
 	captionGen *ai.CaptionGenerator,
 	captionExtractor *transcript.YtDlpExtractor,
 	processor *ffmpeg.Processor,
+	store *storage.SupabaseREST,
 	logger *slog.Logger,
 	dailyLimit int,
 ) *SequentialProcessor {
@@ -43,6 +45,7 @@ func NewSequentialProcessor(
 		captionExtractor: captionExtractor,
 		subtitleGen:      subtitle.NewModernSubtitleGenerator(),
 		processor:        processor,
+		store:            store,
 		logger:           logger,
 		dailyLimit:       dailyLimit,
 		lastReset:        time.Now(),
@@ -180,6 +183,45 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 			continue
 		}
 		
+		// Save clip to database
+		if sp.store != nil {
+			clip := &storage.ClipDB{
+				VideoID:      video.ID,
+				SegmentID:    segment.ID,
+				FilePath:     clipPath,
+				StartTime:    segment.StartTime,
+				EndTime:      segment.EndTime,
+				Duration:     segment.Duration,
+				Score:        &segment.Score,
+				Reason:       &segment.Reason,
+				Caption:      &caption,
+				HasFace:      segment.HasFace,
+				FacePosition: &segment.FacePosition,
+				Topic:        &segment.Topic,
+			}
+			
+			if err := sp.store.CreateClip(clip); err != nil {
+				sp.logger.Error("failed to save clip to database", slog.String("error", err.Error()))
+			} else {
+				// Create scheduled post
+				scheduledPost := &storage.ScheduledPostDB{
+					ClipID:          clip.ID,
+					TikTokAccountID: "tiktok_user_kopiitam_sachet", // Default account
+					UserID:          123456789,
+					ScheduledTime:   time.Now().Add(time.Duration(segment.ID) * 2 * time.Hour), // Stagger posts
+					Caption:         caption,
+					Priority:        int(segment.Score),
+					Status:          "pending",
+				}
+				
+				if err := sp.store.CreateScheduledPost(scheduledPost); err != nil {
+					sp.logger.Error("failed to create scheduled post", slog.String("error", err.Error()))
+				} else {
+					fmt.Printf("ProcessVideo: Clip and scheduled post saved to database for segment %d\n", segment.ID)
+				}
+			}
+		}
+		
 		fmt.Printf("ProcessVideo: Segment %d completed successfully\n", segment.ID)
 		sp.logger.Info("segment processed",
 			slog.String("video_id", video.ID),
@@ -218,10 +260,18 @@ func (sp *SequentialProcessor) generateWithSRT(ctx context.Context, videoPath st
 			ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
 	}
 	
-	fmt.Printf("ProcessVideo: SRT generated successfully: %s\n", srtPath)
-	// Process with SRT subtitles
-	return sp.processor.ProcessSegmentWithSubtitles(
-		ctx, videoPath, "data/temp", srtPath, segment.ID, segment.StartTime, segment.EndTime)
+	// Check if SRT file has content
+	if fileInfo, err := os.Stat(srtPath); err == nil && fileInfo.Size() > 0 {
+		fmt.Printf("ProcessVideo: SRT generated successfully: %s\n", srtPath)
+		// Process with SRT subtitles
+		return sp.processor.ProcessSegmentWithSubtitles(
+			ctx, videoPath, "data/temp", srtPath, segment.ID, segment.StartTime, segment.EndTime)
+	} else {
+		fmt.Printf("ProcessVideo: SRT file empty, processing without subtitles for segment %d\n", segment.ID)
+		// Process without subtitles if SRT is empty
+		return sp.processor.ProcessSegment(
+			ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
+	}
 }
 
 func parseTimeToSeconds(timeStr string) float64 {

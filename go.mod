@@ -3,7 +3,9 @@ module autocliper
 go 1.22
 
 require (
+	github.com/jmoiron/sqlx v1.3.5
 	github.com/joho/godotenv v1.5.1
+	github.com/lib/pq v1.10.9
 	google.golang.org/api v0.162.0
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 )

@@ -59,3 +59,40 @@ func (fs *FileStore) AppendJSON(path string, item interface{}) error {
 	}
 	return os.WriteFile(path, data, 0644)
 }
+
+func (fs *FileStore) LoadVideos() ([]Video, error) {
+	var data struct {
+		Videos []Video `json:"videos"`
+	}
+	
+	err := fs.ReadJSON("data/videos.json", &data)
+	if err != nil {
+		return nil, err
+	}
+	
+	return data.Videos, nil
+}
+
+func (fs *FileStore) AddVideo(video Video) error {
+	videos, err := fs.LoadVideos()
+	if err != nil {
+		videos = []Video{}
+	}
+	
+	// Check if video already exists
+	for _, v := range videos {
+		if v.ID == video.ID {
+			return nil // Already exists
+		}
+	}
+	
+	videos = append(videos, video)
+	
+	data := struct {
+		Videos []Video `json:"videos"`
+	}{
+		Videos: videos,
+	}
+	
+	return fs.WriteJSON("data/videos.json", data)
+}

@@ -15,8 +15,11 @@ type Config struct {
 	YoutubeAPIKey         string
 	GeminiAPIKey          string
 	GeminiModel           string
+	TelegramBotToken      string
 	TikTokClientKey       string
 	TikTokClientSecret    string
+	TikTokEnvironment     string
+	TikTokRedirectURI     string
 	MaxWorkers            int
 	MaxConcurrentDownloads int
 	VideoQuality          string
@@ -63,8 +66,11 @@ func Load() (*Config, error) {
 		YoutubeAPIKey:         getEnv("YOUTUBE_API_KEY", ""),
 		GeminiAPIKey:          getEnv("GEMINI_API_KEY", ""),
 		GeminiModel:           getEnv("GEMINI_MODEL", "gemini-1.5-pro"),
+		TelegramBotToken:      getEnv("TELEGRAM_BOT_TOKEN", ""),
 		TikTokClientKey:       getEnv("TIKTOK_CLIENT_KEY", ""),
 		TikTokClientSecret:    getEnv("TIKTOK_CLIENT_SECRET", ""),
+		TikTokEnvironment:     getEnv("TIKTOK_ENVIRONMENT", "sandbox"),
+		TikTokRedirectURI:     getEnv("TIKTOK_REDIRECT_URI", "http://localhost:8080/tiktok/callback"),
 		MaxWorkers:            getEnvInt("MAX_WORKERS", 5),
 		MaxConcurrentDownloads: getEnvInt("MAX_CONCURRENT_DOWNLOADS", 3),
 		VideoQuality:          getEnv("VIDEO_QUALITY", "1080p"),
