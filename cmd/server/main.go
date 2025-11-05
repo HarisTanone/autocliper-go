@@ -116,9 +116,7 @@ func main() {
 	logger := utils.SetupLogger(cfg.LogLevel)
 	fmt.Println("Logger setup complete")
 	
-	// Use file store for compatibility
-	fileStore := storage.NewFileStore(logger)
-	// Try database store
+	// Use database store
 	dbStore, dbErr := storage.NewSupabaseREST(logger)
 	if dbErr != nil {
 		logger.Error("Database connection failed", slog.String("error", dbErr.Error()))
@@ -139,7 +137,7 @@ func main() {
 	fmt.Println("Channels loaded")
 	
 	fmt.Println("Creating monitor...")
-	monitor, err := monitoring.NewYouTubeMonitor(cfg.YoutubeAPIKey, fileStore, logger, channels)
+	monitor, err := monitoring.NewYouTubeMonitorDB(cfg.YoutubeAPIKey, nil, logger, channels)
 	if err != nil {
 		logger.Error("failed to create monitor", slog.String("error", err.Error()))
 		return
@@ -193,25 +191,9 @@ func main() {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprintf(w, `{"total":%d,"pending":%d,"processed":%d}`, len(queueItems), pending, processed)
 		} else {
-			// Fallback to file storage
-			videos, err := fileStore.LoadVideos()
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-			
-			pending := 0
-			processed := 0
-			for _, video := range videos {
-				if video.Processed {
-					processed++
-				} else {
-					pending++
-				}
-			}
-			
+			// No database available
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprintf(w, `{"total":%d,"pending":%d,"processed":%d}`, len(videos), pending, processed)
+			fmt.Fprintf(w, `{"total":0,"pending":0,"processed":0}`)
 		}
 	})
 	
@@ -264,12 +246,7 @@ func main() {
 		}
 		
 		// Save token to database
-		dbStore, err := storage.NewSupabaseREST(logger)
-		if err != nil {
-			// Fallback to file storage
-			logger.Warn("Database not available, using file storage")
-			// Keep old saveTikTokAccount for fallback
-		} else {
+		if dbStore != nil {
 			err = saveTikTokAccount(state, token, dbStore)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -345,24 +322,9 @@ func main() {
 				}
 			}()
 		} else {
-			fmt.Printf("❌ Using file storage fallback for video %s\n", videoID)
-			// Fallback to file storage
-			video := storage.Video{
-				ID:          videoID,
-				Title:       "Manual Processing",
-				ChannelID:   "",
-				URL:         req.URL,
-				Duration:    0,
-				PublishedAt: time.Now(),
-				Processed:   false,
-				ClipsCreated: 0,
-				Status:      "pending",
-			}
-			
-			if err := fileStore.AddVideo(video); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
+			fmt.Printf("❌ Database not available for video %s\n", videoID)
+			http.Error(w, "Database not available", http.StatusInternalServerError)
+			return
 		}
 		
 		w.Header().Set("Content-Type", "application/json")

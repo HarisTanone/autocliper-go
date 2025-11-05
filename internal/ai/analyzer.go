@@ -9,14 +9,14 @@ import (
 
 type Analyzer struct {
 	client *GeminiClient
-	store  *storage.FileStore
+	cache  *FileCache
 	logger *slog.Logger
 }
 
-func NewAnalyzer(client *GeminiClient, store *storage.FileStore, logger *slog.Logger) *Analyzer {
+func NewAnalyzer(client *GeminiClient, cache *FileCache, logger *slog.Logger) *Analyzer {
 	return &Analyzer{
 		client: client,
-		store:  store,
+		cache:  cache,
 		logger: logger,
 	}
 }
@@ -46,7 +46,7 @@ func (a *Analyzer) AnalyzeVideo(ctx context.Context, video storage.Video) (*stor
 
 func (a *Analyzer) getCachedAnalysis(videoID string) *storage.Analysis {
 	var cache map[string]storage.Analysis
-	if err := a.store.ReadJSON("data/analysis_cache.json", &cache); err != nil {
+	if err := a.cache.ReadJSON("data/analysis_cache.json", &cache); err != nil {
 		return nil
 	}
 	
@@ -62,12 +62,12 @@ func (a *Analyzer) getCachedAnalysis(videoID string) *storage.Analysis {
 
 func (a *Analyzer) cacheAnalysis(analysis *storage.Analysis) {
 	var cache map[string]storage.Analysis
-	a.store.ReadJSON("data/analysis_cache.json", &cache)
+	a.cache.ReadJSON("data/analysis_cache.json", &cache)
 	
 	if cache == nil {
 		cache = make(map[string]storage.Analysis)
 	}
 	
 	cache[analysis.VideoID] = *analysis
-	a.store.WriteJSON("data/analysis_cache.json", cache)
+	a.cache.WriteJSON("data/analysis_cache.json", cache)
 }

@@ -51,10 +51,10 @@ func main() {
 	fmt.Println("Initializing services...")
 	downloader := download.NewDownloader(logger, cfg.TempDir)
 	geminiClient := ai.NewGeminiClient(cfg.GeminiAPIKey, "gemini-2.5-flash", "gemini-2.5-flash", logger)
-	// Keep file store for AI cache
-	fileStore := storage.NewFileStore(logger)
-	analyzer := ai.NewAnalyzer(geminiClient, fileStore, logger)
-	captionGen := ai.NewCaptionGenerator(geminiClient, fileStore, logger)
+	// Use simple file cache for AI operations
+	fileCache := ai.NewFileCache()
+	analyzer := ai.NewAnalyzer(geminiClient, fileCache, logger)
+	captionGen := ai.NewCaptionGenerator(geminiClient, fileCache, logger)
 	fmt.Println("Services initialized")
 
 	// Initialize yt-dlp caption extractor
@@ -91,12 +91,24 @@ func main() {
 	}
 
 	fmt.Println("Creating YouTube monitor...")
-	// Use existing file store for monitor compatibility
-	monitor, monitorErr := monitoring.NewYouTubeMonitor(cfg.YoutubeAPIKey, fileStore, logger, channels)
-	if monitorErr != nil {
-		logger.Error("Failed to create monitor", slog.String("error", monitorErr.Error()))
+	// Create Supabase store for monitor
+	supabaseStore, err := storage.NewSupabaseStore(logger)
+	if err != nil {
+		logger.Error("Failed to create Supabase store for monitor", slog.String("error", err.Error()))
+		// Skip monitor if database not available
+		fmt.Println("Monitor creation skipped due to database error")
 	}
-	fmt.Println("Monitor created")
+	
+	var monitor *monitoring.YouTubeMonitorDB
+	if supabaseStore != nil {
+		monitor, err = monitoring.NewYouTubeMonitorDB(cfg.YoutubeAPIKey, supabaseStore, logger, channels)
+		if err != nil {
+			logger.Error("Failed to create monitor", slog.String("error", err.Error()))
+			monitor = nil
+		} else {
+			fmt.Println("Monitor created")
+		}
+	}
 
 	fmt.Println("Setting up context...")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -133,9 +145,11 @@ func main() {
 	for {
 		select {
 		case <-ticker.C:
-			monitor.CheckNewVideos(ctx)
-			// Trigger processing after checking for new videos
-			triggerProcessing()
+			if monitor != nil {
+				monitor.CheckNewVideos(ctx)
+				// Trigger processing after checking for new videos
+				triggerProcessing()
+			}
 
 		case <-processTrigger:
 			// Process videos when triggered (non-blocking)

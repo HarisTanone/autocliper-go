@@ -9,7 +9,7 @@ import (
 
 type Scheduler struct {
 	logger *slog.Logger
-	store  *storage.FileStore
+	store  *storage.SupabaseREST
 }
 
 type ScheduleOption struct {
@@ -35,7 +35,7 @@ var ScheduleOptions = []ScheduleOption{
 	{"18m", "18 minute intervals", 18 * time.Minute, "Auto posting (90 minutes total)"},
 }
 
-func NewScheduler(logger *slog.Logger, store *storage.FileStore) *Scheduler {
+func NewScheduler(logger *slog.Logger, store *storage.SupabaseREST) *Scheduler {
 	return &Scheduler{
 		logger: logger,
 		store:  store,
@@ -64,7 +64,7 @@ func (s *Scheduler) CreateSchedule(videoID string, accountID string, telegramUse
 		posts = append(posts, post)
 	}
 	
-	// Save to file
+	// Save to database
 	err := s.saveSchedule(posts)
 	if err != nil {
 		return nil, err
@@ -79,21 +79,30 @@ func (s *Scheduler) CreateSchedule(videoID string, accountID string, telegramUse
 }
 
 func (s *Scheduler) GetPendingPosts() ([]ScheduledPost, error) {
-	var data struct {
-		Posts []ScheduledPost `json:"posts"`
-	}
-	
-	err := s.store.ReadJSON("data/scheduled_posts.json", &data)
+	// Get from database
+	dbPosts, err := s.store.GetPendingPosts()
 	if err != nil {
-		return []ScheduledPost{}, nil // Return empty if file doesn't exist
+		return []ScheduledPost{}, nil
 	}
 	
 	var pending []ScheduledPost
 	now := time.Now()
 	
-	for _, post := range data.Posts {
+	for _, post := range dbPosts {
 		if post.Status == "pending" && post.ScheduledTime.Before(now) {
-			pending = append(pending, post)
+			// Convert database model to scheduler model
+			scheduledPost := ScheduledPost{
+				ID:             post.ID,
+				VideoID:        post.ClipID, // Use ClipID as VideoID for now
+				ClipID:         1,           // Default
+				AccountID:      post.TikTokAccountID,
+				TelegramUserID: post.UserID,
+				ScheduledTime:  post.ScheduledTime,
+				Status:         post.Status,
+				ClipPath:       "", // Will be filled from clip data
+				Caption:        post.Caption,
+			}
+			pending = append(pending, scheduledPost)
 		}
 	}
 	
@@ -101,37 +110,28 @@ func (s *Scheduler) GetPendingPosts() ([]ScheduledPost, error) {
 }
 
 func (s *Scheduler) MarkAsPosted(postID string) error {
-	var data struct {
-		Posts []ScheduledPost `json:"posts"`
-	}
-	
-	err := s.store.ReadJSON("data/scheduled_posts.json", &data)
-	if err != nil {
-		return err
-	}
-	
-	for i, post := range data.Posts {
-		if post.ID == postID {
-			data.Posts[i].Status = "posted"
-			break
-		}
-	}
-	
-	return s.store.WriteJSON("data/scheduled_posts.json", data)
+	return s.store.UpdatePostStatus(postID, "posted", nil, nil)
 }
 
 func (s *Scheduler) saveSchedule(posts []ScheduledPost) error {
-	// Load existing posts
-	var data struct {
-		Posts []ScheduledPost `json:"posts"`
+	// Convert to database models and save
+	for _, post := range posts {
+		dbPost := &storage.ScheduledPostDB{
+			ClipID:          fmt.Sprintf("%d", post.ClipID), // Convert int to string
+			TikTokAccountID: post.AccountID,
+			UserID:          post.TelegramUserID,
+			ScheduledTime:   post.ScheduledTime, // Direct assignment (not pointer)
+			Caption:         post.Caption,
+			Priority:        10,
+		}
+		
+		err := s.store.CreateScheduledPost(dbPost)
+		if err != nil {
+			return err
+		}
 	}
 	
-	s.store.ReadJSON("data/scheduled_posts.json", &data)
-	
-	// Add new posts
-	data.Posts = append(data.Posts, posts...)
-	
-	return s.store.WriteJSON("data/scheduled_posts.json", data)
+	return nil
 }
 
 func generateID() string {

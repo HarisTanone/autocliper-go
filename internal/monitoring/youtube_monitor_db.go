@@ -187,3 +187,22 @@ func (ym *YouTubeMonitorDB) saveVideo(video storage.Video, channelID string) {
 		ym.logger.Error("failed to add to queue", slog.String("error", err.Error()))
 	}
 }
+
+func findIndex(s string, c rune) int {
+	for i, r := range s {
+		if r == c {
+			return i
+		}
+	}
+	return -1
+}
+
+func parseInt(s string) int {
+	var result int
+	for _, c := range s {
+		if c >= '0' && c <= '9' {
+			result = result*10 + int(c-'0')
+		}
+	}
+	return result
+}

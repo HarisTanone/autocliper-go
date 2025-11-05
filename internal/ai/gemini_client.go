@@ -4,6 +4,7 @@ import (
 	"autocliper/internal/storage"
 	"bytes"
 	"context"
+	"crypto/md5"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -52,6 +53,7 @@ func (rl *RateLimiter) Wait(ctx context.Context) error {
 	
 	if sinceLastRequest < minInterval {
 		waitTime := minInterval - sinceLastRequest
+		fmt.Printf("Rate limiting: waiting %v before next request\n", waitTime)
 		select {
 		case <-time.After(waitTime):
 		case <-ctx.Done():
@@ -84,7 +86,7 @@ func NewGeminiClient(apiKey, analysisModel, captionModel string, logger *slog.Lo
 		analysisModel: analysisModel,
 		captionModel:  captionModel,
 		logger:        logger,
-		client:        &http.Client{Timeout: 60 * time.Second},
+		client:        &http.Client{Timeout: 30 * time.Second}, // Reduced timeout
 		rateLimiter:   NewRateLimiter(5, 25),
 		cache:         make(map[string]interface{}),
 		lastReset:     time.Now(),
@@ -92,8 +94,11 @@ func NewGeminiClient(apiKey, analysisModel, captionModel string, logger *slog.Lo
 }
 
 func (gc *GeminiClient) AnalyzeVideo(ctx context.Context, videoID, videoURL string) (*storage.Analysis, error) {
+	fmt.Printf("AI Analysis: Starting for video %s\n", videoID)
+	
 	// Check daily limit
 	if !gc.canProcessToday() {
+		fmt.Printf("AI Analysis: Daily limit reached\n")
 		return nil, fmt.Errorf("daily limit reached")
 	}
 
@@ -101,16 +106,20 @@ func (gc *GeminiClient) AnalyzeVideo(ctx context.Context, videoID, videoURL stri
 	gc.cacheMu.RLock()
 	if cached, exists := gc.cache["analysis_"+videoID]; exists {
 		gc.cacheMu.RUnlock()
+		fmt.Printf("AI Analysis: Using cached result for %s\n", videoID)
 		gc.logger.Info("using cached analysis", slog.String("video_id", videoID))
 		return cached.(*storage.Analysis), nil
 	}
 	gc.cacheMu.RUnlock()
 
+	fmt.Printf("AI Analysis: Waiting for rate limit\n")
 	// Wait for rate limit
 	if err := gc.rateLimiter.Wait(ctx); err != nil {
+		fmt.Printf("AI Analysis: Rate limit error: %v\n", err)
 		return nil, fmt.Errorf("rate limit exceeded: %w", err)
 	}
 
+	fmt.Printf("AI Analysis: Making API request to Gemini\n")
 	prompt := fmt.Sprintf(`Kamu adalah asisten analisis video yang ahli dalam mendeteksi perubahan topik dan momen penting dalam video.
 
 Tugasmu adalah menganalisis video YouTube berikut dan menghasilkan daftar klip potensial dalam format JSON.
@@ -152,12 +161,15 @@ Jangan sertakan teks lain selain JSON.`, videoURL, videoURL)
 
 	response, err := gc.makeRequest(ctx, prompt, gc.analysisModel)
 	if err != nil {
+		fmt.Printf("AI Analysis: API request failed: %v\n", err)
 		return nil, err
 	}
 
+	fmt.Printf("AI Analysis: Parsing response\n")
 	// Parse response
 	analysis, err := gc.parseResponse(response, videoID, videoURL)
 	if err != nil {
+		fmt.Printf("AI Analysis: Parse failed: %v\n", err)
 		return nil, err
 	}
 
@@ -169,6 +181,7 @@ Jangan sertakan teks lain selain JSON.`, videoURL, videoURL)
 	// Mark as processed today
 	gc.markProcessedToday()
 
+	fmt.Printf("AI Analysis: Completed successfully, found %d segments\n", len(analysis.Segments))
 	gc.logger.Info("video analyzed",
 		slog.String("video_id", videoID),
 		slog.Int("segments", len(analysis.Segments)))
@@ -181,7 +194,7 @@ func (gc *GeminiClient) GenerateCaption(ctx context.Context, segment storage.Seg
 }
 
 func (gc *GeminiClient) GenerateCaptionWithTranscript(ctx context.Context, segment storage.Segment, topic, originalText string) (string, error) {
-	cacheKey := fmt.Sprintf("caption_%d_%s_%s", segment.ID, topic, hashString(originalText))
+	cacheKey := fmt.Sprintf("caption_%d_%s_%s", segment.ID, topic, hashStringMD5(originalText))
 
 	// Check cache
 	gc.cacheMu.RLock()
@@ -246,11 +259,15 @@ func (gc *GeminiClient) makeRequest(ctx context.Context, prompt, model string) (
 
 	req.Header.Set("Content-Type", "application/json")
 
+	fmt.Printf("Making HTTP request to Gemini API...\n")
 	resp, err := gc.client.Do(req)
 	if err != nil {
+		fmt.Printf("HTTP request failed: %v\n", err)
 		return "", err
 	}
 	defer resp.Body.Close()
+
+	fmt.Printf("Received response with status: %d\n", resp.StatusCode)
 
 	// Read response body for debugging
 	body, err := io.ReadAll(resp.Body)
@@ -258,7 +275,6 @@ func (gc *GeminiClient) makeRequest(ctx context.Context, prompt, model string) (
 		return "", err
 	}
 
-	// Log response for debugging
 	// Log response for debugging
 	maxLen := len(body)
 	if maxLen > 500 {
@@ -371,4 +387,11 @@ func (gc *GeminiClient) parseResponse(response, videoID, videoURL string) (*stor
 	}
 	
 	return analysis, nil
+}
+
+func hashStringMD5(s string) string {
+	if s == "" {
+		return "empty"
+	}
+	return fmt.Sprintf("%x", md5.Sum([]byte(s)))[:8]
 }

@@ -35,7 +35,7 @@ func main() {
 	// TODO: Implement cleanup service for REST API
 	
 	// Create scheduler and auto-poster
-	scheduler := scheduling.NewScheduler(logger, storage.NewFileStore(logger))
+	scheduler := scheduling.NewScheduler(logger, supabaseStore)
 	autoPoster := scheduling.NewAutoPoster(scheduler, logger, supabaseStore, cleanupService)
 	
 	// Setup context for graceful shutdown

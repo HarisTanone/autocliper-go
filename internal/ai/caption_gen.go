@@ -10,14 +10,14 @@ import (
 
 type CaptionGenerator struct {
 	client *GeminiClient
-	store  *storage.FileStore
+	cache  *FileCache
 	logger *slog.Logger
 }
 
-func NewCaptionGenerator(client *GeminiClient, store *storage.FileStore, logger *slog.Logger) *CaptionGenerator {
+func NewCaptionGenerator(client *GeminiClient, cache *FileCache, logger *slog.Logger) *CaptionGenerator {
 	return &CaptionGenerator{
 		client: client,
-		store:  store,
+		cache:  cache,
 		logger: logger,
 	}
 }
@@ -54,7 +54,7 @@ func (cg *CaptionGenerator) GenerateCaptionWithTranscript(ctx context.Context, s
 
 func (cg *CaptionGenerator) getCachedCaption(key string) string {
 	var cache map[string]string
-	if err := cg.store.ReadJSON("data/captions_cache.json", &cache); err != nil {
+	if err := cg.cache.ReadJSON("data/captions_cache.json", &cache); err != nil {
 		return ""
 	}
 	
@@ -63,14 +63,14 @@ func (cg *CaptionGenerator) getCachedCaption(key string) string {
 
 func (cg *CaptionGenerator) cacheCaption(key, caption string) {
 	var cache map[string]string
-	cg.store.ReadJSON("data/captions_cache.json", &cache)
+	cg.cache.ReadJSON("data/captions_cache.json", &cache)
 	
 	if cache == nil {
 		cache = make(map[string]string)
 	}
 	
 	cache[key] = caption
-	cg.store.WriteJSON("data/captions_cache.json", cache)
+	cg.cache.WriteJSON("data/captions_cache.json", cache)
 }
 
 func hashString(s string) string {

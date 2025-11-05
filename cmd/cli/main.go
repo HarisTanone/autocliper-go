@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 	"autocliper/config"
 	"autocliper/internal/utils"
 	"autocliper/internal/storage"
@@ -26,12 +27,11 @@ func main() {
 	}
 	
 	logger := utils.SetupLogger(cfg.LogLevel)
-	store := storage.NewFileStore(logger)
 	
 	switch *command {
 	case "check-updates":
 		channels, _ := config.LoadChannels()
-		monitor, _ := monitoring.NewYouTubeMonitor(cfg.YoutubeAPIKey, store, logger, channels)
+		monitor, _ := monitoring.NewYouTubeMonitorDB(cfg.YoutubeAPIKey, nil, logger, channels)
 		err := monitor.CheckNewVideos(context.Background())
 		if err != nil {
 			fmt.Printf("Error: %v\n", err)
@@ -40,21 +40,30 @@ func main() {
 		fmt.Println("Check completed successfully")
 		
 	case "queue-status":
-		var data struct {
-			Queue []storage.QueueItem `json:"queue"`
-		}
-		store.ReadJSON("data/posting_queue.json", &data)
-		
-		pending := 0
-		for _, item := range data.Queue {
-			if item.Status == "pending" {
-				pending++
+		// Try database first
+		dbStore, err := storage.NewSupabaseREST(logger)
+		if err == nil {
+			queueItems, err := dbStore.GetAllQueueItems()
+			if err == nil {
+				pending := 0
+				completed := 0
+				for _, item := range queueItems {
+					if item.Status == "pending" {
+						pending++
+					} else if item.Status == "completed" {
+						completed++
+					}
+				}
+				
+				fmt.Printf("Queue Status (Database):\n")
+				fmt.Printf("Total items: %d\n", len(queueItems))
+				fmt.Printf("Pending: %d\n", pending)
+				fmt.Printf("Completed: %d\n", completed)
+				return
 			}
 		}
 		
-		fmt.Printf("Queue Status:\n")
-		fmt.Printf("Total items: %d\n", len(data.Queue))
-		fmt.Printf("Pending: %d\n", pending)
+		fmt.Println("Database not available")
 		
 	case "health":
 		fmt.Println("System Status: OK")
@@ -73,21 +82,35 @@ func main() {
 			os.Exit(1)
 		}
 		
-		// Create video entry and process
-		video := storage.Video{
-			ID:     videoID,
-			Title:  "Manual Processing",
-			URL:    *url,
-			Status: "pending",
+		// Try database first
+		dbStore, err := storage.NewSupabaseREST(logger)
+		if err != nil {
+			fmt.Printf("Database not available: %v\n", err)
+			os.Exit(1)
 		}
 		
-		// Add to videos.json
-		var data struct {
-			Videos []storage.Video `json:"videos"`
+		// Create video in database
+		publishedAt := time.Now()
+		videoDB := &storage.VideoDB{
+			ID:          videoID,
+			UserID:      123456789, // Default user
+			Title:       "Manual Processing",
+			URL:         *url,
+			Duration:    0,
+			PublishedAt: &publishedAt,
+			Status:      "pending",
 		}
-		store.ReadJSON("data/videos.json", &data)
-		data.Videos = append(data.Videos, video)
-		store.WriteJSON("data/videos.json", data)
+		
+		if err := dbStore.CreateVideo(videoDB); err != nil {
+			fmt.Printf("Failed to create video: %v\n", err)
+			os.Exit(1)
+		}
+		
+		// Add to processing queue
+		if err := dbStore.AddToProcessingQueue(videoID, 123456789, 10); err != nil {
+			fmt.Printf("Failed to add to queue: %v\n", err)
+			os.Exit(1)
+		}
 		
 		fmt.Printf("Video %s added for processing\n", videoID)
 		

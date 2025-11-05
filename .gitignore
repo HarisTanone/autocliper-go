@@ -21,9 +21,11 @@ go.work
 # Environment variables
 .env
 
-# Data files
-data/
-logs/
+# Runtime data files (keep structure, ignore content)
+data/temp/*
+data/transcripts/*
+data/*.json
+logs/*.log
 
 # Temporary files
 *.tmp
@@ -38,3 +40,15 @@ logs/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Amazon Q rules (not needed for main project)
+.amazonq/
+
+# Old documentation (consolidated into README.md)
+*_CHECKLIST.md
+*_READINESS.md
+*_SETUP.md
+*_INTEGRATION.md
+*_SUBTITLE.md
+*_ROADMAP.md
+TODO.md
