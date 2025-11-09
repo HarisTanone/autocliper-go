@@ -154,3 +154,8 @@ CREATE TRIGGER update_tiktok_accounts_updated_at BEFORE UPDATE ON tiktok_account
 CREATE TRIGGER update_videos_updated_at BEFORE UPDATE ON videos FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 CREATE TRIGGER update_scheduled_posts_updated_at BEFORE UPDATE ON scheduled_posts FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 CREATE TRIGGER update_processing_queue_updated_at BEFORE UPDATE ON processing_queue FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+
+-- Insert default user for testing
+INSERT INTO users (telegram_id, username, first_name, subscription_plan, credits_remaining) 
+VALUES (123456789, 'test_user', 'Test User', 'free', 100)
+ON CONFLICT (telegram_id) DO NOTHING;

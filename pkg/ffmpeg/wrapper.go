@@ -34,7 +34,7 @@ func NewProcessor(logger *slog.Logger) *Processor {
 			OutputHeight: 1920,
 			FontName:     "Poppins SemiBold",
 			FontSize:     12,
-			MarginV:      15,
+			MarginV:      65,
 			Outline:      1,
 		},
 	}

@@ -13,6 +13,7 @@ build:
 	go build -o bin/migrate cmd/migrate/main.go
 	go build -o bin/test-supabase cmd/test-supabase/main.go
 	go build -o bin/add-account cmd/add-account/main.go
+	go build -o bin/test-whisper cmd/test-whisper/main.go
 
 # Run server
 run:
@@ -50,6 +51,10 @@ db-setup: migrate
 db-test:
 	go run cmd/test-supabase/main.go
 
+# Test Whisper transcription
+test-whisper:
+	go run cmd/test-whisper/main.go $(VIDEO)
+
 # Test PostgreSQL direct connection
 db-test-pg:
 	@go run -c 'package main; import ("database/sql"; "fmt"; "os"; _ "github.com/lib/pq"; "github.com/joho/godotenv"); func main() { godotenv.Load(); db, err := sql.Open("postgres", os.Getenv("DATABASE_URL")); if err != nil { panic(err) }; defer db.Close(); if err := db.Ping(); err != nil { panic(err) }; fmt.Println("✅ Database connection successful!") }' 2>/dev/null || echo "❌ Database connection failed. Check DATABASE_URL in .env"
@@ -62,6 +67,14 @@ test:
 clean:
 	rm -rf bin/
 	rm -rf data/temp/*
+
+# Install Whisper.cpp
+install-whisper:
+	./scripts/install_whisper.sh
+
+# Complete setup
+setup: install-whisper build
+	@echo "Setup completed! Run 'make run' and 'make worker' to start."
 
 # Build Docker image
 docker-build:

@@ -8,7 +8,7 @@ import (
 	"autocliper/internal/processing"
 	"autocliper/internal/publishing"
 	"autocliper/internal/storage"
-	"autocliper/internal/transcript"
+
 	"autocliper/internal/utils"
 	"autocliper/pkg/ffmpeg"
 	"context"
@@ -57,8 +57,7 @@ func main() {
 	captionGen := ai.NewCaptionGenerator(geminiClient, fileCache, logger)
 	fmt.Println("Services initialized")
 
-	// Initialize yt-dlp caption extractor
-	ytdlpExtractor := transcript.NewYtDlpExtractor()
+	// Whisper will be initialized in processor
 
 	// Create processor with config
 	processorConfig := &ffmpeg.ProcessorConfig{
@@ -73,7 +72,7 @@ func main() {
 	}
 	processor := ffmpeg.NewProcessorWithConfig(logger, processorConfig)
 	sequentialProcessor := processing.NewSequentialProcessor(
-		downloader, analyzer, captionGen, ytdlpExtractor, processor, store, logger, cfg.DailyVideoLimit)
+		downloader, analyzer, captionGen, processor, store, logger, cfg.DailyVideoLimit, cfg.SubtitleMarginV)
 	// Use database queue instead of file queue
 	queue := publishing.NewQueueDB(store, logger)
 	// Initialize cleanup service (create wrapper)
