@@ -1,8 +1,8 @@
 # 🎬 AutoClipper - YouTube to TikTok Automation
 
-**Production-Ready AI-Powered Video Processing System**
+**Simplified AI-Powered Video Processing System**
 
-Sistem otomatis untuk mengkonversi video YouTube menjadi clips TikTok vertikal dengan AI analysis, modern subtitles, dan auto-posting terjadwal.
+Sistem untuk mengkonversi video YouTube menjadi clips TikTok vertikal dengan AI analysis dan modern subtitles.
 
 ---
 
@@ -55,10 +55,10 @@ curl -X POST http://localhost:8080/api/process \
 ```
 
 ### **Expected Output**
-- ✅ **4-5 TikTok clips** (30-60 seconds each)
+- ✅ **3-4 TikTok clips** (30-60 seconds each)
 - ✅ **Modern ASS subtitles** embedded
 - ✅ **AI-generated captions** with hashtags
-- ✅ **Auto-cleanup** files after processing
+- ✅ **Files saved to data/temp/** for manual use
 
 ---
 
@@ -74,9 +74,7 @@ curl -X POST http://localhost:8080/api/process \
 ### **API Keys Required**
 - **YouTube Data API Key** - Get from Google Cloud Console
 - **Gemini AI API Key** - Get from Google AI Studio (FREE tier available)
-- **Telegram Bot Token** - Create via @BotFather
 - **Supabase Database** - PostgreSQL connection
-- **TikTok Developer API** - For production posting (optional for testing)
 
 ---
 
@@ -166,16 +164,8 @@ YOUTUBE_API_KEY=your_youtube_api_key_here
 GEMINI_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=gemini-2.5-flash
 
-# Telegram Bot
-TELEGRAM_BOT_TOKEN=your_telegram_bot_token_here
-
 # Supabase Database
 DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@your_supabase_url:5432/postgres
-
-# TikTok API (Sandbox for testing)
-TIKTOK_CLIENT_KEY=your_tiktok_client_key_here
-TIKTOK_CLIENT_SECRET=your_tiktok_client_secret_here
-TIKTOK_ENVIRONMENT=sandbox
 
 # Processing Settings
 MAX_WORKERS=5
@@ -248,12 +238,6 @@ make run
 
 # Start Background Worker (Terminal 2)
 make worker
-
-# Start Auto-Posting Scheduler (Terminal 3)
-make scheduler
-
-# Start Telegram Bot (Terminal 4 - Optional)
-make telegram-bot
 ```
 
 ### **API Usage (Recommended)**
@@ -296,17 +280,7 @@ tail -f logs/app.log
 ./bin/cli -cmd process -url "https://youtube.com/watch?v=VIDEO_ID"
 ```
 
-### **Telegram Bot Usage**
-```bash
-# Start bot
-make telegram-bot
 
-# Commands in Telegram:
-/start - Initialize bot
-/add_account - Link TikTok account
-/process <youtube_url> - Process video
-/status - Check processing status
-```
 
 ---
 

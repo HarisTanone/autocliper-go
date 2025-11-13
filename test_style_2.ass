@@ -1,0 +1,16 @@
+[Script Info]
+Title: Custom Style Subtitles
+ScriptType: v4.00+
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+YCbCr Matrix: TV.709
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial Black,13,&Hffff00,&Hffff00,&Hff8000,&H90000000,1,0,0,0,100,100,0,0,4,3,2,2,10,10,60,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.42,Default,,0,0,0,,{\fad(200,200)}Hello everyone, welcome to this {\b1}amazing{\b0} video! Today
+Dialogue: 0,0:00:03.42,0:00:06.66,Default,,0,0,0,,{\fad(200,200)}we're going to learn something incredible. Don't forget
+Dialogue: 0,0:00:06.66,0:00:09.00,Default,,0,0,0,,{\fad(200,200)}to like and subscribe for more content!

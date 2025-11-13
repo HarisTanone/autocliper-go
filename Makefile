@@ -8,11 +8,11 @@ build:
 	go build -o bin/cli cmd/cli/main.go
 	go build -o bin/transcript cmd/transcript/main.go
 	go build -o bin/modern-subtitle cmd/modern-subtitle/main.go
-	go build -o bin/telegram-bot cmd/telegram-bot/main.go
-	go build -o bin/scheduler cmd/scheduler/main.go
+	go build -o bin/style-test cmd/style-test/main.go
+	# Telegram bot and scheduler removed
 	go build -o bin/migrate cmd/migrate/main.go
 	go build -o bin/test-supabase cmd/test-supabase/main.go
-	go build -o bin/add-account cmd/add-account/main.go
+	# add-account removed
 	go build -o bin/test-whisper cmd/test-whisper/main.go
 
 # Run server
@@ -31,13 +31,11 @@ transcript:
 modern-subtitle:
 	go run cmd/modern-subtitle/main.go -url $(URL) -output $(OUTPUT)
 
-# Run Telegram bot
-telegram-bot:
-	go run cmd/telegram-bot/main.go
+# Test caption styles
+style-test:
+	go run cmd/style-test/main.go $(ARGS)
 
-# Run TikTok scheduler
-scheduler:
-	go run cmd/scheduler/main.go
+# Telegram bot and scheduler removed for security
 
 # Database operations
 migrate:

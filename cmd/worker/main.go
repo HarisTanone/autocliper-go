@@ -6,7 +6,7 @@ import (
 	"autocliper/internal/download"
 	"autocliper/internal/monitoring"
 	"autocliper/internal/processing"
-	"autocliper/internal/publishing"
+
 	"autocliper/internal/storage"
 
 	"autocliper/internal/utils"
@@ -73,21 +73,11 @@ func main() {
 	processor := ffmpeg.NewProcessorWithConfig(logger, processorConfig)
 	sequentialProcessor := processing.NewSequentialProcessor(
 		downloader, analyzer, captionGen, processor, store, logger, cfg.DailyVideoLimit, cfg.SubtitleMarginV)
-	// Use database queue instead of file queue
-	queue := publishing.NewQueueDB(store, logger)
-	// Initialize cleanup service (create wrapper)
-	var cleanupService *storage.FileCleanupService
-	// TODO: Create cleanup service for REST API
-	tiktokClient := publishing.NewTikTokClient(cfg.TikTokClientKey, cfg.TikTokClientSecret, logger, cleanupService)
+
 
 	fmt.Println("Loading channels and accounts...")
 	channels, _ := config.LoadChannels()
-	// Load accounts from database
-	accounts, err := store.GetLegacyAccounts(123456789) // Default user
-	if err != nil {
-		logger.Warn("Failed to load accounts from database, using empty list", slog.String("error", err.Error()))
-		accounts = []storage.Account{}
-	}
+
 
 	fmt.Println("Creating YouTube monitor...")
 	// Create Supabase store for monitor
@@ -121,9 +111,7 @@ func main() {
 	ticker := time.NewTicker(time.Duration(cfg.CheckIntervalMinutes) * time.Minute)
 	defer ticker.Stop()
 
-	// Start publishing ticker
-	publishTicker := time.NewTicker(1 * time.Minute)
-	defer publishTicker.Stop()
+
 	
 	// Setup HTTP server for trigger endpoint
 	go startTriggerServer(logger)
@@ -154,30 +142,7 @@ func main() {
 			// Process videos when triggered (non-blocking)
 			go processPendingVideosWithLock(ctx, store, logger, sequentialProcessor)
 
-		case <-publishTicker.C:
-			if item := queue.GetNext(); item != nil {
-				go func(item *storage.QueueItem) {
-					// Find account from database
-				var account storage.Account
-				for _, acc := range accounts {
-						if acc.ID == item.AccountID {
-							account = acc
-							break
-						}
-					}
 
-					err := tiktokClient.PublishVideo(ctx, account, item.ClipPath, item.Caption)
-					if err != nil {
-						queue.Fail(item.ID, item.RetryCount+1)
-						logger.Error("publish failed",
-							slog.String("item_id", item.ID),
-							slog.String("error", err.Error()))
-					} else {
-						queue.Complete(item.ID)
-						// File cleanup handled by TikTok client
-					}
-				}(item)
-			}
 
 		// Sequential processing doesn't use channels
 

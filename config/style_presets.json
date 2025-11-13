@@ -1,0 +1,92 @@
+[
+  {
+    "id": 1,
+    "title": "Modern Bold",
+    "desc": "Bold white text with black outline, perfect for motivational content",
+    "style": {
+      "FontName": "Poppins Bold",
+      "FontSize": 14,
+      "PrimaryColour": "#ffffff",
+      "OutlineColour": "#000000",
+      "Outline": 2,
+      "Shadow": 1,
+      "Alignment": 2,
+      "MarginV": 50
+    }
+  },
+  {
+    "id": 2,
+    "title": "Neon Glow",
+    "desc": "Bright cyan text with glowing effect for tech/gaming content",
+    "style": {
+      "FontName": "Arial Black",
+      "FontSize": 13,
+      "PrimaryColour": "#00ffff",
+      "OutlineColour": "#0080ff",
+      "Outline": 3,
+      "Shadow": 2,
+      "Alignment": 2,
+      "MarginV": 60
+    }
+  },
+  {
+    "id": 3,
+    "title": "Classic Yellow",
+    "desc": "Traditional yellow subtitles with black outline",
+    "style": {
+      "FontName": "Arial Bold",
+      "FontSize": 15,
+      "PrimaryColour": "#ffff00",
+      "OutlineColour": "#000000",
+      "Outline": 2,
+      "Shadow": 1,
+      "Alignment": 2,
+      "MarginV": 45
+    }
+  },
+  {
+    "id": 4,
+    "title": "Elegant White",
+    "desc": "Clean white text with subtle shadow for professional content",
+    "style": {
+      "FontName": "Helvetica",
+      "FontSize": 14,
+      "PrimaryColour": "#ffffff",
+      "OutlineColour": "#333333",
+      "Outline": 1,
+      "Shadow": 2,
+      "Alignment": 2,
+      "MarginV": 55
+    }
+  },
+  {
+    "id": 5,
+    "title": "Gaming Red",
+    "desc": "Bold red text with strong outline for gaming content",
+    "style": {
+      "FontName": "Impact",
+      "FontSize": 16,
+      "PrimaryColour": "#ff0000",
+      "OutlineColour": "#000000",
+      "Outline": 3,
+      "Shadow": 1,
+      "Alignment": 2,
+      "MarginV": 40
+    }
+  },
+  {
+    "id": 6,
+    "title": "Orange Burst",
+    "desc": "Vibrant orange style for energetic content",
+    "style": {
+      "FontName": "Arial Bold",
+      "FontSize": 16,
+      "PrimaryColour": "#ff6600",
+      "OutlineColour": "#000000",
+      "Outline": 2,
+      "Shadow": 1,
+      "Alignment": 2,
+      "MarginV": 50
+    }
+  }
+]

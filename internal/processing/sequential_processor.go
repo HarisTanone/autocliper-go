@@ -20,6 +20,7 @@ type SequentialProcessor struct {
 	captionGen       *ai.CaptionGenerator
 	whisperClient    *transcript.WhisperClient
 	subtitleGen      *subtitle.HighlightSubtitleGenerator
+	styleManager     *subtitle.StyleManager
 	processor        *ffmpeg.Processor
 	store            *storage.SupabaseREST
 	logger           *slog.Logger
@@ -38,12 +39,16 @@ func NewSequentialProcessor(
 	dailyLimit int,
 	subtitleMarginV int,
 ) *SequentialProcessor {
+	styleManager := subtitle.NewStyleManager()
+	styleManager.LoadPresetsFromFile()
+	
 	return &SequentialProcessor{
 		downloader:       downloader,
 		analyzer:         analyzer,
 		captionGen:       captionGen,
 		whisperClient:    transcript.NewWhisperClient(),
 		subtitleGen:      subtitle.NewHighlightSubtitleGenerator(subtitleMarginV),
+		styleManager:     styleManager,
 		processor:        processor,
 		store:            store,
 		logger:           logger,
@@ -52,7 +57,16 @@ func NewSequentialProcessor(
 	}
 }
 
+// ProcessVideoWithStyle processes a video with a specific caption style
+func (sp *SequentialProcessor) ProcessVideoWithStyle(ctx context.Context, video storage.Video, style *subtitle.CaptionStyle) error {
+	return sp.processVideoInternal(ctx, video, style)
+}
+
 func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.Video) error {
+	return sp.processVideoInternal(ctx, video, nil)
+}
+
+func (sp *SequentialProcessor) processVideoInternal(ctx context.Context, video storage.Video, customStyle *subtitle.CaptionStyle) error {
 	fmt.Printf("ProcessVideo: Starting for video %s\n", video.ID)
 	
 	// Add timeout to prevent hanging
@@ -192,26 +206,40 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 		var processErr error
 		
 		if vttContent != "" {
-			// Generate Whisper highlight ASS subtitle
-			assPath := fmt.Sprintf("data/temp/whisper_subtitle_%d.ass", segment.ID)
-			fmt.Printf("ProcessVideo: Generating Whisper highlight subtitle for segment %d\n", segment.ID)
+			// Generate subtitle with flexible style
+			assPath := fmt.Sprintf("data/temp/styled_subtitle_%d.ass", segment.ID)
+			fmt.Printf("ProcessVideo: Generating styled subtitle for segment %d\n", segment.ID)
 			
-			assContent, err := sp.subtitleGen.GenerateFromVTT(vttContent)
+			// Determine which style to use
+			var subtitleGenerator interface{ GenerateFromVTT(string) (string, error) }
+			
+			if customStyle != nil {
+				// Use custom style
+				subtitleGenerator = subtitle.NewFlexibleSubtitleGenerator(*customStyle)
+				fmt.Printf("ProcessVideo: Using custom style for segment %d\n", segment.ID)
+			} else {
+				// Use default style (Modern Bold)
+				defaultStyle := sp.styleManager.GetAllPresets()[0].Style
+				subtitleGenerator = subtitle.NewFlexibleSubtitleGenerator(defaultStyle)
+				fmt.Printf("ProcessVideo: Using default style for segment %d\n", segment.ID)
+			}
+			
+			assContent, err := subtitleGenerator.GenerateFromVTT(vttContent)
 			if err != nil {
-				fmt.Printf("ProcessVideo: Whisper subtitle generation failed: %v\n", err)
-				// Process without subtitles if Whisper fails
+				fmt.Printf("ProcessVideo: Styled subtitle generation failed: %v\n", err)
+				// Process without subtitles if generation fails
 				clipPath, processErr = sp.processor.ProcessSegment(
 					ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
 			} else {
-				// Save Whisper ASS file
+				// Save styled ASS file
 				err = os.WriteFile(assPath, []byte(assContent), 0644)
 				if err != nil {
-					fmt.Printf("ProcessVideo: Failed to save Whisper ASS file: %v\n", err)
+					fmt.Printf("ProcessVideo: Failed to save styled ASS file: %v\n", err)
 					clipPath, processErr = sp.processor.ProcessSegment(
 						ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
 				} else {
-					fmt.Printf("ProcessVideo: Whisper highlight subtitle generated: %s\n", assPath)
-					// Process with Whisper subtitles ONLY
+					fmt.Printf("ProcessVideo: Styled subtitle generated: %s\n", assPath)
+					// Process with styled subtitles
 					clipPath, processErr = sp.processor.ProcessSegmentWithSubtitles(
 						ctx, videoPath, "data/temp", assPath, segment.ID, segment.StartTime, segment.EndTime)
 					if processErr != nil {

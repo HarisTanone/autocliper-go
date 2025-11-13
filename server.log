@@ -1,0 +1,16 @@
+go run cmd/server/main.go
+Starting server...
+Config loaded
+Logger setup complete
+✅ Database connection successful
+Store initialized
+Loading channels...
+Channels loaded
+Creating monitor...
+Monitor created
+Style manager initialized
+Setting up HTTP server...
+Starting HTTP server on port 8080...
+✅ Using database storage for video dQw4w9WgXcQ
+✅ Using database storage for video test123
+make: *** [run] Terminated: 15

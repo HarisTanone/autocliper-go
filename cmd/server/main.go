@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"autocliper/internal/utils"
 	"autocliper/internal/storage"
 	"autocliper/internal/monitoring"
-	"autocliper/internal/tiktok"
+	"autocliper/internal/subtitle"
 )
 
 type TikTokClient struct {
@@ -144,6 +145,13 @@ func main() {
 	}
 	fmt.Println("Monitor created")
 	
+	// Initialize style manager
+	styleManager := subtitle.NewStyleManager()
+	if err := styleManager.LoadPresetsFromFile(); err != nil {
+		logger.Warn("failed to load style presets, using defaults", slog.String("error", err.Error()))
+	}
+	fmt.Println("Style manager initialized")
+	
 	// Setup HTTP server
 	fmt.Println("Setting up HTTP server...")
 	mux := http.NewServeMux()
@@ -197,66 +205,7 @@ func main() {
 		}
 	})
 	
-	// TikTok OAuth endpoints
-	mux.HandleFunc("/tiktok/auth", func(w http.ResponseWriter, r *http.Request) {
-		userID := r.URL.Query().Get("user_id")
-		if userID == "" {
-			http.Error(w, "user_id required", http.StatusBadRequest)
-			return
-		}
-		
-		// Use real OAuth client
-		oauthClient := tiktok.NewOAuthClient(
-			cfg.TikTokClientKey,
-			cfg.TikTokClientSecret,
-			cfg.TikTokEnvironment,
-			"http://localhost:8080/tiktok/callback")
-		
-		authURL := oauthClient.GetAuthURL(userID)
-		http.Redirect(w, r, authURL, http.StatusTemporaryRedirect)
-	})
-	
-	mux.HandleFunc("/tiktok/callback", func(w http.ResponseWriter, r *http.Request) {
-		code := r.URL.Query().Get("code")
-		state := r.URL.Query().Get("state") // This is user_id
-		
-		if code == "" {
-			http.Error(w, "Authorization code required", http.StatusBadRequest)
-			return
-		}
-		
-		// Use real OAuth client
-		oauthClient := tiktok.NewOAuthClient(
-			cfg.TikTokClientKey,
-			cfg.TikTokClientSecret,
-			cfg.TikTokEnvironment,
-			"http://localhost:8080/tiktok/callback")
-		
-		tokenResp, err := oauthClient.ExchangeCodeForToken(code)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		
-		// Convert to legacy token format
-		token := &TikTokToken{
-			AccessToken:  tokenResp.AccessToken,
-			RefreshToken: tokenResp.RefreshToken,
-			ExpiresIn:    tokenResp.ExpiresIn,
-		}
-		
-		// Save token to database
-		if dbStore != nil {
-			err = saveTikTokAccount(state, token, dbStore)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
-				return
-			}
-		}
-		
-		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprintf(w, `<h1>✅ TikTok Account Connected!</h1><p>Access Token: %s</p><p>You can close this window and return to Telegram.</p>`, tokenResp.AccessToken[:20]+"...")
-	})
+
 	
 	mux.HandleFunc("/api/process", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -264,9 +213,7 @@ func main() {
 			return
 		}
 		
-		var req struct {
-			URL string `json:"url"`
-		}
+		var req subtitle.ProcessingRequest
 		
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "Invalid JSON", http.StatusBadRequest)
@@ -277,6 +224,9 @@ func main() {
 			http.Error(w, "URL is required", http.StatusBadRequest)
 			return
 		}
+		
+		// Get the style to use for processing
+		usedStyle := styleManager.GetStyleForProcessing(req)
 		
 		// Extract video ID
 		videoID := extractVideoID(req.URL)
@@ -328,7 +278,12 @@ func main() {
 		}
 		
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"status":"success","video_id":"%s","message":"Video added to queue"}`, videoID)
+		response := subtitle.ProcessingResult{
+			VideoID:   videoID,
+			UsedStyle: usedStyle,
+			Status:    "queued",
+		}
+		json.NewEncoder(w).Encode(response)
 	})
 	
 	mux.HandleFunc("/api/trigger-processing", func(w http.ResponseWriter, r *http.Request) {
@@ -349,6 +304,73 @@ func main() {
 		
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"status":"success","message":"Processing trigger sent"}`)
+	})
+	
+	// Style management endpoints
+	mux.HandleFunc("/api/styles", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			// Get all style presets
+			presets := styleManager.GetAllPresets()
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(presets)
+		} else {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+	
+	mux.HandleFunc("/api/styles/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			// Get specific style preset by ID
+			idStr := strings.TrimPrefix(r.URL.Path, "/api/styles/")
+			id, err := strconv.Atoi(idStr)
+			if err != nil {
+				http.Error(w, "Invalid style ID", http.StatusBadRequest)
+				return
+			}
+			
+			preset, err := styleManager.GetPresetByID(id)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusNotFound)
+				return
+			}
+			
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(preset)
+		} else {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+	
+	mux.HandleFunc("/api/styles/save", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		
+		var req struct {
+			Title string                `json:"title"`
+			Desc  string                `json:"desc"`
+			Style subtitle.CaptionStyle `json:"style"`
+		}
+		
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid JSON", http.StatusBadRequest)
+			return
+		}
+		
+		if req.Title == "" {
+			http.Error(w, "Title is required", http.StatusBadRequest)
+			return
+		}
+		
+		newPreset, err := styleManager.SaveStyleAsPreset(req.Title, req.Desc, req.Style)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(newPreset)
 	})
 	
 	server := &http.Server{
