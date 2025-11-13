@@ -145,7 +145,12 @@ cp .env.example .env
 nano .env
 ```
 
-⚠️ **SECURITY WARNING**: Never commit real API keys to version control. Always use placeholder values in documentation and example files.
+🚨 **CRITICAL SECURITY WARNING**: 
+- **NEVER commit real API keys to version control**
+- **Always use `.env` files with `.gitignore`**
+- **Use placeholder values in documentation**
+- **Rotate keys immediately if exposed**
+- **Enable GitHub secret scanning alerts**
 
 #### **Required .env Configuration**
 ```bash
