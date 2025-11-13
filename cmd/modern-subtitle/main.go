@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"autocliper/internal/subtitle"
-	"autocliper/internal/transcript"
 )
 
 func main() {
@@ -44,19 +43,11 @@ func main() {
 		vttContent = string(content)
 		fmt.Printf("Loaded VTT file: %s\n", *vttFile)
 	} else {
-		// Extract captions from YouTube
-		fmt.Printf("Extracting captions from: %s\n", *videoURL)
-		
-		extractor := transcript.NewYtDlpExtractor()
-		videoTranscript, err := extractor.ExtractCaptions(*videoURL)
-		if err != nil {
-			log.Fatalf("Failed to extract captions: %v", err)
-		}
-
-		fmt.Printf("Extracted %d captions in %s language\n", len(videoTranscript.Captions), videoTranscript.Language)
-
-		// Convert to VTT format for the entire video
-		vttContent = extractor.GetVTTForTimeRange(videoTranscript, 0, 999999) // Full video
+		fmt.Printf("Note: YouTube URL processing now uses Whisper AI during video processing.\n")
+		fmt.Printf("For full video processing with Whisper transcription and subtitles, use:\n")
+		fmt.Printf("  curl -X POST http://localhost:8080/api/process -H \"Content-Type: application/json\" -d '{\"url\": \"%s\"}'\n", *videoURL)
+		fmt.Printf("\nThis will generate clips with embedded Whisper-based subtitles.\n")
+		os.Exit(0)
 	}
 
 	// Generate modern ASS subtitle

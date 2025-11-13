@@ -128,7 +128,7 @@ Tugasmu adalah menganalisis video YouTube berikut dan menghasilkan daftar klip p
 
 🎯 Instruksi:
 1. Tonton dan pahami seluruh isi video.
-2. Identifikasi beberapa bagian menarik yang bisa dijadikan potongan (klip) berdasarkan perubahan topik, emosi, atau momen penting dalam cerita.
+2. Identifikasi HANYA 4 bagian TERBAIK dan PALING MENARIK yang bisa dijadikan potongan (klip) berdasarkan perubahan topik, emosi, atau momen penting dalam cerita.
 3. Untuk setiap bagian (klip), tentukan:
    - **nomor_klip**: nomor urut (1, 2, 3, dst)
    - **judul**: ringkasan singkat topik utama pada bagian tersebut
@@ -139,8 +139,11 @@ Tugasmu adalah menganalisis video YouTube berikut dan menghasilkan daftar klip p
    - Pergantian topik pembicaraan,
    - Pergantian narasi atau suasana,
    - Awal dan akhir kalimat penting dalam transkrip.
-5. Gunakan rentang waktu yang wajar untuk tiktok video.
-6. Hasil akhir harus **format JSON valid** tanpa penjelasan tambahan.
+5. Setiap klip harus berdurasi 1-3 menit (60-180 detik) untuk konten yang lebih lengkap.
+6. Pilih bagian yang memiliki cerita atau topik yang utuh dan menarik.
+7. Pastikan timing mulai dan selesai berada di jeda natural (tidak memotong di tengah kalimat).
+8. Hasil akhir harus **format JSON valid** tanpa penjelasan tambahan.
+9. WAJIB hanya 4 klip terbaik, jangan lebih.
 
 Contoh format output JSON:
 {

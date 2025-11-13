@@ -7,12 +7,18 @@ import (
 	"strings"
 )
 
+// DEPRECATED: SRTGenerator is no longer used
+// Modern subtitle generation uses ASS format in subtitle/modern_subtitle.go
+// This file is kept for backward compatibility only
+
 type SRTGenerator struct{}
 
+// Deprecated: Use subtitle.HighlightSubtitleGenerator instead
 func NewSRTGenerator() *SRTGenerator {
 	return &SRTGenerator{}
 }
 
+// Deprecated: Use subtitle.HighlightSubtitleGenerator.GenerateFromVTT instead
 func (sg *SRTGenerator) GenerateSRT(transcript *VideoTranscript, startTime, endTime float64, outputPath string) error {
 	// Add buffer to capture complete conversations
 	bufferTime := 3.0 // 3 seconds buffer

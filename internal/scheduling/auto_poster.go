@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"time"
 )
 
@@ -100,11 +101,11 @@ func (ap *AutoPoster) processPost(post storage.ScheduledPostDB) {
 }
 
 func (ap *AutoPoster) simulateTikTokPost(post storage.ScheduledPostDB) (bool, string) {
-	// Use real TikTok client
+	// Use real TikTok client with environment variables
 	tiktokClient := tiktok.NewClient(
-		"sbaw5dux8q417cjx98",
-		"CVzYxxO3LX4eHfAyjsybfMAITjFt7IBq", 
-		"sandbox",
+		os.Getenv("TIKTOK_CLIENT_KEY"),
+		os.Getenv("TIKTOK_CLIENT_SECRET"), 
+		os.Getenv("TIKTOK_ENVIRONMENT"),
 		ap.logger)
 	
 	// For sandbox, use dummy access token

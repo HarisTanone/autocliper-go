@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 
-	"autocliper/internal/transcript"
 	"github.com/joho/godotenv"
 )
 
@@ -34,42 +33,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Create yt-dlp caption extractor
-	extractor := transcript.NewYtDlpExtractor()
-
-	// Extract captions
-	fmt.Printf("Extracting captions for URL: %s\n", url)
+	fmt.Printf("Note: This tool now uses Whisper AI for transcription.\n")
+	fmt.Printf("For full video processing with Whisper transcription, use:\n")
+	fmt.Printf("  curl -X POST http://localhost:8080/api/process -H \"Content-Type: application/json\" -d '{\"url\": \"%s\"}'\n", url)
+	fmt.Printf("\nOr start the worker and add video to queue:\n")
+	fmt.Printf("  make worker\n")
+	fmt.Printf("\nWhisper transcription happens per video segment during processing.\n")
 	fmt.Printf("Video ID: %s\n", videoID)
-	transcript, err := extractor.ExtractCaptions(url)
-	if err != nil {
-		log.Fatalf("Failed to extract captions: %v", err)
-	}
-
-	// Display results
-	fmt.Printf("\nVideo ID: %s\n", transcript.VideoID)
-	fmt.Printf("Language: %s\n", transcript.Language)
-	fmt.Printf("Total captions: %d\n\n", len(transcript.Captions))
-
-	// Show first 10 captions
-	for i, caption := range transcript.Captions {
-		if i >= 10 {
-			fmt.Printf("... and %d more captions\n", len(transcript.Captions)-10)
-			break
-		}
-		fmt.Printf("[%.2fs - %.2fs] %s\n", 
-			caption.StartTime, 
-			caption.StartTime+caption.Duration, 
-			caption.Text)
-	}
-
-	// Test time range extraction
-	if len(transcript.Captions) > 0 {
-		fmt.Printf("\nTesting time range extraction (0-30 seconds):\n")
-		rangeText := extractor.GetCaptionForTimeRange(transcript, 0, 30)
-		fmt.Printf("Text: %s\n", rangeText)
-	}
-
-	fmt.Printf("\nTranscript saved to: ./data/transcripts/transcript_%s.json\n", videoID)
 }
 
 func extractVideoID(url string) string {

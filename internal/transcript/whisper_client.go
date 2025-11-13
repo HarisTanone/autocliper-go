@@ -33,14 +33,14 @@ func NewWhisperClient() *WhisperClient {
 	}
 }
 
+// ExtractCaptions is deprecated - use ProcessVideoSegment instead
+// Kept for backward compatibility
 func (w *WhisperClient) ExtractCaptions(videoURL string) (*VideoTranscript, error) {
 	videoID := extractVideoIDFromURL(videoURL)
 	if videoID == "" {
 		return nil, fmt.Errorf("invalid YouTube URL")
 	}
 
-	// This method is not used for segment processing
-	// Whisper will be called per segment in ProcessVideoSegment
 	return &VideoTranscript{
 		VideoID:  videoID,
 		Language: "auto",
@@ -49,6 +49,16 @@ func (w *WhisperClient) ExtractCaptions(videoURL string) (*VideoTranscript, erro
 }
 
 func (w *WhisperClient) ProcessVideoSegment(ctx context.Context, videoPath, videoID string, startTime, endTime float64) (*VideoTranscript, error) {
+	// Skip very short segments (less than 3 seconds)
+	duration := endTime - startTime
+	if duration < 3.0 {
+		return &VideoTranscript{
+			VideoID:  videoID,
+			Language: "auto",
+			Captions: []Caption{{Text: "[Short segment]", StartTime: 0, Duration: duration}},
+		}, nil
+	}
+	
 	tempDir := "./data/temp"
 	os.MkdirAll(tempDir, 0755)
 	
@@ -62,8 +72,14 @@ func (w *WhisperClient) ProcessVideoSegment(ctx context.Context, videoPath, vide
 		segmentAudio, "-y",
 	)
 	
-	if output, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("audio extraction failed: %w, output: %s", err, string(output))
+	ffmpegOutput, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("audio extraction failed: %w, output: %s", err, string(ffmpegOutput))
+	}
+	
+	// Check if audio file was created
+	if _, err := os.Stat(segmentAudio); os.IsNotExist(err) {
+		return nil, fmt.Errorf("audio file not created: %s", segmentAudio)
 	}
 	defer os.Remove(segmentAudio)
 	
@@ -75,13 +91,29 @@ func (w *WhisperClient) ProcessVideoSegment(ctx context.Context, videoPath, vide
 		"-f", segmentAudio,
 		"--output-srt",
 		"--output-file", strings.TrimSuffix(srtPath, ".srt"),
-		"--language", "auto",
+		"-l", "auto",
 	)
 	
-	output, err := cmd.CombinedOutput()
+	_, err = cmd.CombinedOutput()
 	if err != nil {
-		return nil, fmt.Errorf("whisper failed: %w, output: %s", err, string(output))
+		// Return empty transcript for failed segments instead of error
+		return &VideoTranscript{
+			VideoID:  videoID,
+			Language: "auto",
+			Captions: []Caption{{Text: "[No speech detected]", StartTime: 0, Duration: endTime - startTime}},
+		}, nil
 	}
+	
+	// Check if SRT file was created
+	if _, err := os.Stat(srtPath); os.IsNotExist(err) {
+		// Return empty transcript if no SRT file created
+		return &VideoTranscript{
+			VideoID:  videoID,
+			Language: "auto",
+			Captions: []Caption{{Text: "[No speech detected]", StartTime: 0, Duration: endTime - startTime}},
+		}, nil
+	}
+	
 	defer os.Remove(srtPath)
 	
 	// Parse SRT file

@@ -48,6 +48,39 @@ func NewProcessorWithConfig(logger *slog.Logger, config *ProcessorConfig) *Proce
 }
 
 func (p *Processor) CutSegment(ctx context.Context, inputPath, outputPath, startTime, endTime string) error {
+	// Get video duration first
+	durationCmd := exec.CommandContext(ctx, "ffprobe", 
+		"-v", "error", 
+		"-show_entries", "format=duration", 
+		"-of", "csv=p=0", 
+		inputPath)
+	
+	durationOutput, err := durationCmd.CombinedOutput()
+	if err != nil {
+		p.logger.Warn("failed to get video duration, proceeding anyway", 
+			slog.String("error", err.Error()))
+	} else {
+		var videoDuration float64
+		if _, err := fmt.Sscanf(string(durationOutput), "%f", &videoDuration); err == nil {
+			// Parse end time to seconds
+			var endHours, endMinutes, endSeconds float64
+			if n, _ := fmt.Sscanf(endTime, "%f:%f:%f", &endHours, &endMinutes, &endSeconds); n == 3 {
+				endTimeSeconds := endHours*3600 + endMinutes*60 + endSeconds
+				if endTimeSeconds > videoDuration {
+					// Adjust end time to video duration
+					hours := int(videoDuration) / 3600
+					minutes := (int(videoDuration) % 3600) / 60
+					seconds := int(videoDuration) % 60
+					endTime = fmt.Sprintf("%02d:%02d:%02d", hours, minutes, seconds)
+					p.logger.Info("adjusted end time to video duration",
+						slog.String("original_end", endTime),
+						slog.String("adjusted_end", endTime),
+						slog.Float64("video_duration", videoDuration))
+				}
+			}
+		}
+	}
+	
 	cmd := exec.CommandContext(ctx, "ffmpeg",
 		"-i", inputPath,
 		"-ss", startTime,
@@ -111,6 +144,11 @@ func (p *Processor) ProcessSegment(ctx context.Context, inputPath, tempDir strin
 	// Crop to vertical
 	finalPath := filepath.Join(tempDir, fmt.Sprintf("clip_%d.mp4", segmentID))
 	if err := p.CropToVertical(ctx, cutPath, finalPath); err != nil {
+		p.logger.Error("failed to crop segment", 
+			slog.Int("segment_id", segmentID),
+			slog.String("cut_path", cutPath),
+			slog.String("final_path", finalPath),
+			slog.String("error", err.Error()))
 		return "", err
 	}
 
@@ -131,6 +169,12 @@ func (p *Processor) ProcessSegmentWithSubtitles(ctx context.Context, inputPath, 
 	// Crop to vertical with subtitles
 	finalPath := filepath.Join(tempDir, fmt.Sprintf("clip_%d.mp4", segmentID))
 	if err := p.CropToVerticalWithSubtitles(ctx, cutPath, finalPath, srtPath); err != nil {
+		p.logger.Error("failed to crop segment with subtitles", 
+			slog.Int("segment_id", segmentID),
+			slog.String("cut_path", cutPath),
+			slog.String("final_path", finalPath),
+			slog.String("srt_path", srtPath),
+			slog.String("error", err.Error()))
 		return "", err
 	}
 

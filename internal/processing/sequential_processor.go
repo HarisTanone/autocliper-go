@@ -111,6 +111,17 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 		startTime := parseTimeToSeconds(segment.StartTime)
 		endTime := parseTimeToSeconds(segment.EndTime)
 		
+		// Limit segment duration to 3 minutes max
+		duration := endTime - startTime
+		if duration > 180 {
+			endTime = startTime + 180
+			fmt.Printf("ProcessVideo: Segment %d duration limited to 3 minutes\n", segment.ID)
+		} else if duration < 60 {
+			// Extend short segments to at least 1 minute if possible
+			endTime = startTime + 60
+			fmt.Printf("ProcessVideo: Segment %d duration extended to 1 minute\n", segment.ID)
+		}
+		
 		// Extract transcript using Whisper for this segment
 		videoTranscript, err := sp.whisperClient.ProcessVideoSegment(ctx, videoPath, video.ID, startTime, endTime)
 		if err != nil {
@@ -121,11 +132,13 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 				slog.String("error", err.Error()))
 			
 			// Fallback: process without subtitles
-			clipPath, err := sp.processor.ProcessSegment(
+			fallbackClipPath, err := sp.processor.ProcessSegment(
 				ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
 			if err != nil {
 				fmt.Printf("ProcessVideo: Segment processing failed: %v\n", err)
-				continue
+				// Process without subtitles as fallback
+				fallbackClipPath, _ = sp.processor.ProcessSegment(
+					ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
 			}
 			
 			// Generate caption without transcript
@@ -136,7 +149,7 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 				clip := &storage.ClipDB{
 					VideoID:      video.ID,
 					SegmentID:    segment.ID,
-					FilePath:     clipPath,
+					FilePath:     fallbackClipPath,
 					StartTime:    segment.StartTime,
 					EndTime:      segment.EndTime,
 					Duration:     segment.Duration,
@@ -149,7 +162,7 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 				}
 				sp.store.CreateClip(clip)
 			}
-			continue
+			continue // Skip to next segment since this one was processed in fallback
 		}
 		
 		originalText := sp.whisperClient.GetCaptionForTimeRange(videoTranscript, 0, endTime-startTime)
@@ -165,16 +178,18 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 				slog.String("video_id", video.ID),
 				slog.Int("segment_id", segment.ID),
 				slog.String("error", err.Error()))
-			continue
+			caption = fmt.Sprintf("Failed segment %d", segment.ID)
 		}
 		fmt.Printf("ProcessVideo: Caption generated for segment %d in %v\n", segment.ID, time.Since(captionStart))
 		
 		// Process video segment with Whisper highlight subtitles ONLY
-		var clipPath string
 		processStart := time.Now()
 		
 		// Get VTT content from Whisper (relative timing)
 		vttContent := sp.whisperClient.GetVTTForTimeRange(videoTranscript, 0, endTime-startTime)
+		
+		var clipPath string
+		var processErr error
 		
 		if vttContent != "" {
 			// Generate Whisper highlight ASS subtitle
@@ -185,39 +200,60 @@ func (sp *SequentialProcessor) ProcessVideo(ctx context.Context, video storage.V
 			if err != nil {
 				fmt.Printf("ProcessVideo: Whisper subtitle generation failed: %v\n", err)
 				// Process without subtitles if Whisper fails
-				clipPath, err = sp.processor.ProcessSegment(
+				clipPath, processErr = sp.processor.ProcessSegment(
 					ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
 			} else {
 				// Save Whisper ASS file
 				err = os.WriteFile(assPath, []byte(assContent), 0644)
 				if err != nil {
 					fmt.Printf("ProcessVideo: Failed to save Whisper ASS file: %v\n", err)
-					clipPath, err = sp.processor.ProcessSegment(
+					clipPath, processErr = sp.processor.ProcessSegment(
 						ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
 				} else {
 					fmt.Printf("ProcessVideo: Whisper highlight subtitle generated: %s\n", assPath)
 					// Process with Whisper subtitles ONLY
-					clipPath, err = sp.processor.ProcessSegmentWithSubtitles(
+					clipPath, processErr = sp.processor.ProcessSegmentWithSubtitles(
 						ctx, videoPath, "data/temp", assPath, segment.ID, segment.StartTime, segment.EndTime)
+					if processErr != nil {
+						fmt.Printf("ProcessVideo: ProcessSegmentWithSubtitles failed for segment %d: %v\n", segment.ID, processErr)
+						// Fallback to processing without subtitles
+						clipPath, processErr = sp.processor.ProcessSegment(
+							ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
+					}
 				}
 			}
 		} else {
 			// No Whisper transcript, process without subtitles
 			fmt.Printf("ProcessVideo: No Whisper transcript for segment %d, processing without subtitles\n", segment.ID)
-			clipPath, err = sp.processor.ProcessSegment(
+			clipPath, processErr = sp.processor.ProcessSegment(
 				ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
 		}
 		
-		if err != nil {
-			fmt.Printf("ProcessVideo: Segment processing failed after %v: %v\n", time.Since(processStart), err)
+		if processErr != nil {
+			fmt.Printf("ProcessVideo: Segment processing failed after %v: %v\n", time.Since(processStart), processErr)
 			sp.logger.Error("segment processing failed",
 				slog.String("video_id", video.ID),
 				slog.Int("segment_id", segment.ID),
-				slog.String("error", err.Error()))
-			continue
+				slog.String("error", processErr.Error()))
+			// Process without subtitles as final fallback
+			var fallbackErr error
+			clipPath, fallbackErr = sp.processor.ProcessSegment(
+				ctx, videoPath, "data/temp", segment.ID, segment.StartTime, segment.EndTime)
+			if fallbackErr != nil {
+				fmt.Printf("ProcessVideo: Fallback processing also failed for segment %d: %v\n", segment.ID, fallbackErr)
+				sp.logger.Error("fallback processing failed",
+					slog.String("video_id", video.ID),
+					slog.Int("segment_id", segment.ID),
+					slog.String("error", fallbackErr.Error()))
+				continue // Skip this segment and continue with next
+			}
 		}
 		
-		fmt.Printf("ProcessVideo: Video processing completed for segment %d in %v\n", segment.ID, time.Since(processStart))
+		if clipPath != "" {
+			fmt.Printf("ProcessVideo: Video processing completed for segment %d in %v, output: %s\n", segment.ID, time.Since(processStart), clipPath)
+		} else {
+			fmt.Printf("ProcessVideo: Video processing completed for segment %d in %v, but no output file generated\n", segment.ID, time.Since(processStart))
+		}
 		
 		// Save clip to database
 		if sp.store != nil {
